@@ -84,7 +84,7 @@ export default function ShareModal({
               {document.root.title}
             </p>
             <p className="text-[#5C5850]">
-              Web 版で URL 共有リンクを発行すると、閲覧者はスライドと紐づく根拠（Node）をそのまま確認できます。
+              Web 版で URL 共有リンクを発行すると、閲覧者はスライドと紐づくノートをそのまま確認できます。
             </p>
 
             {!account.user ? (

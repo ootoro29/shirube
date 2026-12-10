@@ -154,9 +154,9 @@ export default function SlideViewerModal({
                       />
                       {counts.total > 0 && (
                         <span className="mt-1 shrink-0 font-mono text-[11px] text-[#8F8A80]">
-                          {counts.decks > 0 && `Deck ${counts.decks}`}
+                          {counts.decks > 0 && `構成 ${counts.decks}`}
                           {counts.decks > 0 && counts.nodes > 0 && ' · '}
-                          {counts.nodes > 0 && `Node ${counts.nodes}`}
+                          {counts.nodes > 0 && `ノート ${counts.nodes}`}
                         </span>
                       )}
                     </div>
@@ -256,8 +256,8 @@ export default function SlideViewerModal({
           <aside className="flex h-[48%] w-full shrink-0 flex-col border-t border-[#34322E] bg-white lg:h-full lg:w-[44%] lg:max-w-[640px] lg:min-w-[360px] lg:border-l lg:border-t-0">
             <div className="flex items-start justify-between gap-3 border-b border-[#E6E2D8] bg-[#FAF9F6] px-5 py-3.5 sm:px-6 sm:py-4">
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] uppercase tracking-[0.16em] text-[#8F8A80]">
-                  Node
+                <p className="text-[10px] tracking-[0.12em] text-[#8F8A80]">
+                  ノート
                 </p>
                 <h2 className="font-editorial mt-1 text-sm font-semibold text-[#1B1A18] sm:text-base">
                   {activeNode.node.title}

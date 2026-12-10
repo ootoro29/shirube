@@ -254,8 +254,8 @@ export default function LauncherView({
                         {doc.root.title}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-4 text-[11px] text-[#8F8A80]">
-                        <span>Deck {stats.deckCount}</span>
-                        <span>Node {stats.nodeCount}</span>
+                        <span>構成 {stats.deckCount}</span>
+                        <span>ノート {stats.nodeCount}</span>
                         <span>更新: {formatDate(doc.updatedAt)}</span>
                       </div>
                     </button>

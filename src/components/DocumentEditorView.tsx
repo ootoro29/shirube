@@ -11,6 +11,7 @@ import {
   Download,
   FileText,
   Folder,
+  FolderPlus,
   GitBranch,
   Minus,
   Plus,
@@ -45,6 +46,7 @@ import {
 import AttachDeckModal from './AttachDeckModal';
 import CodeBlockView from './CodeBlockView';
 import EvidencePanel from './EvidencePanel';
+import GroupNodesModal from './GroupNodesModal';
 import MacroModal from './MacroModal';
 import ShareModal from './ShareModal';
 import ShirubeLogo from './ShirubeLogo';
@@ -133,6 +135,7 @@ interface ClaimRowProps {
   onAddChildNode: () => void;
   onAddChildDeck: () => void;
   onRequestAttachDeck: () => void;
+  onRequestGroupNodes: () => void;
   onExtractChildDeck: (deck: DeckItem) => void;
   onDeleteChild: (childId: string) => void;
 }
@@ -151,6 +154,7 @@ function ClaimRow({
   onAddChildNode,
   onAddChildDeck,
   onRequestAttachDeck,
+  onRequestGroupNodes,
   onExtractChildDeck,
   onDeleteChild,
 }: ClaimRowProps) {
@@ -180,10 +184,10 @@ function ClaimRow({
   const showChildrenTray = hovered || pinnedTray || hasSelectedNode;
 
   const summaryLabel = (() => {
-    if (childCounts.total === 0) return '子なし';
+    if (childCounts.total === 0) return 'ノートなし';
     const parts: string[] = [];
-    if (childCounts.decks > 0) parts.push(`Deck ${childCounts.decks}`);
-    if (childCounts.nodes > 0) parts.push(`Node ${childCounts.nodes}`);
+    if (childCounts.decks > 0) parts.push(`構成 ${childCounts.decks}`);
+    if (childCounts.nodes > 0) parts.push(`ノート ${childCounts.nodes}`);
     return parts.join(' · ');
   })();
 
@@ -291,7 +295,7 @@ function ClaimRow({
                     ))}
                   </select>
                   <span className="text-[10px] text-[#8F8A80]">
-                    短いスニペット向け（長文コードは子 Node に記述）
+                    短いスニペット向け（長文コードはノートに記述）
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -436,7 +440,7 @@ function ClaimRow({
                           )}
                           <span className="truncate">
                             {child.title ||
-                              (child.kind === 'deck' ? '無題の Deck' : '無題の Node')}
+                              (child.kind === 'deck' ? '無題の構成' : '無題のノート')}
                           </span>
                           {child.kind === 'node' && (
                             <span
@@ -467,7 +471,7 @@ function ClaimRow({
                           onClick={() => {
                             if (
                               window.confirm(
-                                `${child.kind === 'deck' ? 'Deck' : 'Node'}「${child.title || '無題'}」を削除しますか？`
+                                `${child.kind === 'deck' ? '構成' : 'ノート'}「${child.title || '無題'}」を削除しますか？`
                               )
                             ) {
                               onDeleteChild(child.id);
@@ -491,7 +495,7 @@ function ClaimRow({
                   className="inline-flex items-center gap-1 transition hover:text-[#1B1A18] cursor-pointer"
                 >
                   <Plus className="h-3 w-3" />
-                  Node を追加
+                  ノートを追加
                 </button>
                 <button
                   type="button"
@@ -499,7 +503,7 @@ function ClaimRow({
                   className="inline-flex items-center gap-1 transition hover:text-[#2B4C7E] cursor-pointer"
                 >
                   <Plus className="h-3 w-3" />
-                  Deck を追加
+                  構成を追加
                 </button>
                 <button
                   type="button"
@@ -507,8 +511,18 @@ function ClaimRow({
                   className="inline-flex items-center gap-1 transition hover:text-[#2B4C7E] cursor-pointer"
                 >
                   <Folder className="h-3 w-3" />
-                  別文書を子 Deck に
+                  別ファイルを子構成に
                 </button>
+                {childCounts.nodes > 0 && (
+                  <button
+                    type="button"
+                    onClick={onRequestGroupNodes}
+                    className="inline-flex items-center gap-1 text-[#2B4C7E] transition hover:underline cursor-pointer"
+                  >
+                    <FolderPlus className="h-3 w-3" />
+                    ノートを構成にまとめる
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -569,6 +583,10 @@ export default function DocumentEditorView({
   const [showSlideViewer, setShowSlideViewer] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [attachTarget, setAttachTarget] = useState<{
+    sectionId: string;
+    claimId: string;
+  } | null>(null);
+  const [groupTarget, setGroupTarget] = useState<{
     sectionId: string;
     claimId: string;
   } | null>(null);
@@ -827,7 +845,7 @@ export default function DocumentEditorView({
     const newNode: NodeItem = {
       kind: 'node',
       id: makeId('node'),
-      title: '新しい根拠',
+      title: '新しいノート',
       status: 'draft',
       content: '',
     };
@@ -853,7 +871,7 @@ export default function DocumentEditorView({
     const newDeck: DeckItem = {
       kind: 'deck',
       id: makeId('deck'),
-      title: '新しいサブデッキ',
+      title: '新しい構成',
       subtitle: '',
       sections: [
         {
@@ -970,17 +988,77 @@ export default function DocumentEditorView({
         ),
       })),
     }));
-    notify(`「${cloned.title || '無題の Deck'}」を子 Deck として取り込みました`);
+    notify(`「${cloned.title || '無題の構成'}」を子構成として取り込みました`);
+  };
+
+  const groupNodesIntoSubDeck = (
+    sectionId: string,
+    claimId: string,
+    title: string,
+    selectedNodeIds: string[]
+  ) => {
+    const sec = currentDeck.sections.find((s) => s.id === sectionId);
+    const claim = sec?.claims.find((c) => c.id === claimId);
+    if (!claim) return;
+
+    const idSet = new Set(selectedNodeIds);
+    const pickedNodes = claim.children.filter(
+      (ch): ch is NodeItem => ch.kind === 'node' && idSet.has(ch.id)
+    );
+    if (pickedNodes.length === 0) return;
+
+    const newSubDeck: DeckItem = {
+      kind: 'deck',
+      id: makeId('deck'),
+      title,
+      subtitle: '',
+      sections: [
+        {
+          id: makeId('sec'),
+          heading: title,
+          claims: pickedNodes.map((n) => ({
+            id: makeId('claim'),
+            topicSentence: n.title || '無題の主張',
+            keyFormula: '',
+            children: [n],
+          })),
+        },
+      ],
+    };
+
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              claims: s.claims.map((c) => {
+                if (c.id !== claimId) return c;
+                const remaining = c.children.filter(
+                  (ch) => !(ch.kind === 'node' && idSet.has(ch.id))
+                );
+                return { ...c, children: [...remaining, newSubDeck] };
+              }),
+            }
+          : s
+      ),
+    }));
+
+    if (selectedNodeId && idSet.has(selectedNodeId)) {
+      setSelectedNodeId(null);
+    }
+    setGroupTarget(null);
+    notify(`${pickedNodes.length} 件のノートを新しい構成「${title}」にまとめました`);
   };
 
   const handleExtractDeckToStandalone = async (deck: DeckItem) => {
     const created = await onExtractSubDeck(deck, document.macros);
     setExtractedDoc(created);
-    setToast(`「${created.root.title || '無題の Deck'}」を独立文書として切り出しました`);
+    setToast(`「${created.root.title || '無題の構成'}」を独立文書として切り出しました`);
     setTimeout(() => {
       setExtractedDoc((curr) => (curr?.id === created.id ? null : curr));
       setToast((curr) =>
-        curr === `「${created.root.title || '無題の Deck'}」を独立文書として切り出しました`
+        curr === `「${created.root.title || '無題の構成'}」を独立文書として切り出しました`
           ? null
           : curr
       );
@@ -1136,7 +1214,7 @@ export default function DocumentEditorView({
       {/* Tree Breadcrumb Bar (shown when inside a nested sub-Deck) */}
       {trail.length > 1 && (
         <nav
-          aria-label="Deck 階層"
+          aria-label="構成の階層"
           className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E6E2D8] bg-white px-6 py-2 text-xs text-[#6E6A63]"
         >
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1147,7 +1225,7 @@ export default function DocumentEditorView({
                   {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-[#CFC9BC]" />}
                   {isLast ? (
                     <span className="font-editorial truncate font-medium text-[#1B1A18]">
-                      {item.title || '無題の Deck'}
+                      {item.title || '無題の構成'}
                     </span>
                   ) : (
                     <button
@@ -1158,7 +1236,7 @@ export default function DocumentEditorView({
                       }}
                       className="font-editorial truncate hover:text-[#2B4C7E] cursor-pointer"
                     >
-                      {item.title || '無題の Deck'}
+                      {item.title || '無題の構成'}
                     </button>
                   )}
                 </React.Fragment>
@@ -1227,7 +1305,7 @@ export default function DocumentEditorView({
                 type="text"
                 value={currentDeck.title}
                 onChange={(e) => updateDeckMeta({ title: e.target.value })}
-                placeholder="Deck タイトル"
+                placeholder="構成のタイトル"
                 className="font-editorial w-full bg-transparent text-xl font-semibold tracking-tight text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none sm:text-2xl lg:text-[28px]"
               />
               <input
@@ -1317,6 +1395,12 @@ export default function DocumentEditorView({
                           onAddChildDeck={() => addChildDeck(section.id, claim.id)}
                           onRequestAttachDeck={() =>
                             setAttachTarget({
+                              sectionId: section.id,
+                              claimId: claim.id,
+                            })
+                          }
+                          onRequestGroupNodes={() =>
+                            setGroupTarget({
                               sectionId: section.id,
                               claimId: claim.id,
                             })
@@ -1450,6 +1534,30 @@ export default function DocumentEditorView({
           onClose={() => setAttachTarget(null)}
         />
       )}
+
+      {groupTarget && (() => {
+        const sec = currentDeck.sections.find((s) => s.id === groupTarget.sectionId);
+        const claim = sec?.claims.find((c) => c.id === groupTarget.claimId);
+        const childNodes = (claim?.children ?? []).filter(
+          (ch): ch is NodeItem => ch.kind === 'node'
+        );
+        if (!claim || childNodes.length === 0) return null;
+        return (
+          <GroupNodesModal
+            parentTopicSentence={claim.topicSentence}
+            nodes={childNodes}
+            onConfirm={({ title, selectedNodeIds }) =>
+              groupNodesIntoSubDeck(
+                groupTarget.sectionId,
+                groupTarget.claimId,
+                title,
+                selectedNodeIds
+              )
+            }
+            onClose={() => setGroupTarget(null)}
+          />
+        );
+      })()}
 
       {/* Toast */}
       {toast && (

@@ -78,7 +78,7 @@ export default function AttachDeckModal({
       <div className="flex max-h-[82vh] w-full max-w-lg flex-col border border-[#CFC9BC] bg-[#FAF9F6] shadow-xl">
         <div className="flex items-center justify-between border-b border-[#E6E2D8] bg-white px-5 py-3.5">
           <h2 className="font-editorial text-sm font-semibold text-[#1B1A18]">
-            別文書を子 Deck として取り込む
+            別ファイルを子「構成」として取り込む
           </h2>
           <button
             type="button"
@@ -163,12 +163,12 @@ export default function AttachDeckModal({
                               {doc.root.title}
                             </div>
                             <div className="text-[11px] text-[#8F8A80]">
-                              Deck {stats.deckCount} · Node {stats.nodeCount}
+                              構成 {stats.deckCount} · ノート {stats.nodeCount}
                             </div>
                           </div>
                         </div>
                         <span className="shrink-0 text-[11px] text-[#2B4C7E]">
-                          子 Deck に追加
+                          子構成に追加
                         </span>
                       </button>
                     </li>

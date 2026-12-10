@@ -119,14 +119,14 @@ export default function EvidencePanel({
       <div className="shrink-0 border-b border-[#E6E2D8] bg-white px-4 py-3 sm:px-6 sm:py-3.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[#8F8A80]">
-              Node
+            <p className="text-[10px] tracking-[0.12em] text-[#8F8A80]">
+              ノート
             </p>
             <input
               type="text"
               value={node.title}
               onChange={(e) => onUpdateNode({ title: e.target.value })}
-              placeholder="Node タイトル"
+              placeholder="ノートのタイトル"
               className="font-editorial mt-0.5 w-full bg-transparent text-sm font-semibold text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none sm:text-base"
             />
             <p
@@ -142,7 +142,7 @@ export default function EvidencePanel({
             <button
               type="button"
               onClick={onToggleExpand}
-              title={expanded ? '分割表示に戻す' : 'Node を広く表示'}
+              title={expanded ? '分割表示に戻す' : 'ノートを広く表示'}
               className="p-1 text-[#8F8A80] transition hover:text-[#1B1A18] cursor-pointer"
             >
               {expanded ? (
@@ -154,11 +154,11 @@ export default function EvidencePanel({
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(`Node「${node.title || '無題'}」を削除しますか？`)) {
+                if (window.confirm(`ノート「${node.title || '無題'}」を削除しますか？`)) {
                   onDeleteNode();
                 }
               }}
-              title="この Node を削除"
+              title="このノートを削除"
               className="p-1 text-[#8F8A80] transition hover:text-[#9B2C2C] cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" />

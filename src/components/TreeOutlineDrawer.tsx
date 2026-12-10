@@ -53,7 +53,7 @@ function DeckBranch({
         }`}
       >
         <Folder className="h-3.5 w-3.5 shrink-0 text-[#2B4C7E]" />
-        <span className="truncate">{deck.title || '無題の Deck'}</span>
+        <span className="truncate">{deck.title || '無題の構成'}</span>
       </button>
 
       {directChildren.length > 0 && (
@@ -83,7 +83,7 @@ function DeckBranch({
                 }`}
               >
                 <FileText className="h-3 w-3 shrink-0 text-[#8F8A80]" />
-                <span className="truncate">{child.title || '無題の Node'}</span>
+                <span className="truncate">{child.title || '無題のノート'}</span>
                 <span
                   className={`ml-auto h-1.5 w-1.5 shrink-0 rounded-full ${
                     child.status === 'verified' ? 'bg-[#2C5E47]' : 'bg-[#B07D36]'
