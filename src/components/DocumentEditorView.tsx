@@ -1,0 +1,1476 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpRight,
+  ChevronRight,
+  Cloud,
+  Download,
+  FileText,
+  Folder,
+  GitBranch,
+  Minus,
+  Plus,
+  Presentation,
+  Share2,
+  Sigma,
+  Trash2,
+} from 'lucide-react';
+import type {
+  ClaimItem,
+  DeckItem,
+  DeckSection,
+  NodeItem,
+  ShirubeDocument,
+} from '@/types/shirube';
+import type { CloudAccountState } from '@/lib/cloudAccount';
+import type { ShirubeFeatureConfig } from '@/lib/features';
+import {
+  writeDocumentToDirectoryHandle,
+  type FsDirectoryHandleLike,
+} from '@/lib/fsSync';
+import { exportDocumentToFolderZip } from '@/lib/documentCodec';
+import { renderFormulaToHtml, renderInlineMathText } from '@/lib/markdown';
+import {
+  cloneDeckWithFreshIds,
+  countClaimChildren,
+  findDirectNodeInDeck,
+  makeId,
+  resolveDeckTrail,
+  updateDeckById,
+} from '@/lib/tree';
+import AttachDeckModal from './AttachDeckModal';
+import CodeBlockView from './CodeBlockView';
+import EvidencePanel from './EvidencePanel';
+import MacroModal from './MacroModal';
+import ShareModal from './ShareModal';
+import ShirubeLogo from './ShirubeLogo';
+import SlideViewerModal from './SlideViewerModal';
+import TreeOutlineDrawer from './TreeOutlineDrawer';
+
+const ZOOM_STEPS = [75, 85, 90, 100, 110, 120, 130, 140, 150];
+const ZOOM_STORAGE_KEY = 'shirube-editor-zoom';
+
+const SNIPPET_LANGUAGES = [
+  'python',
+  'typescript',
+  'javascript',
+  'cpp',
+  'rust',
+  'bash',
+  'sql',
+  'latex',
+  'text',
+];
+
+interface DocumentEditorViewProps {
+  document: ShirubeDocument;
+  allDocuments: ShirubeDocument[];
+  saveState: 'saved' | 'saving';
+  featureConfig: ShirubeFeatureConfig;
+  account: CloudAccountState;
+  linkedDirHandle: FsDirectoryHandleLike | null;
+  onOpenExternalSync: () => void;
+  onOpenPlanModal: () => void;
+  onChangeDocument: (updater: (prev: ShirubeDocument) => ShirubeDocument) => void;
+  onExtractSubDeck: (
+    subDeck: DeckItem,
+    macros: Record<string, string>
+  ) => Promise<ShirubeDocument>;
+  onOpenDocument: (doc: ShirubeDocument) => void;
+  onGoHome: () => void;
+}
+
+/**
+ * Colab-style divider between sections that reveals an inline "+ セクションを挿入" action on hover.
+ */
+function SectionInsertDivider({
+  onInsert,
+  alwaysVisible = false,
+}: {
+  onInsert: () => void;
+  alwaysVisible?: boolean;
+}) {
+  return (
+    <div className="group/ins relative my-3 flex h-6 items-center justify-center">
+      <div
+        className={`h-px w-full transition ${
+          alwaysVisible
+            ? 'border-t border-dashed border-[#CFC9BC]'
+            : 'bg-transparent group-hover/ins:bg-[#CFC9BC]'
+        }`}
+      />
+      <button
+        type="button"
+        onClick={onInsert}
+        className={`absolute inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2.5 py-0.5 text-[11px] text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer ${
+          alwaysVisible
+            ? 'opacity-100'
+            : 'opacity-0 group-hover/ins:opacity-100 focus:opacity-100'
+        }`}
+      >
+        <Plus className="h-3 w-3" />
+        セクションを挿入
+      </button>
+    </div>
+  );
+}
+
+interface ClaimRowProps {
+  claim: ClaimItem;
+  index: number;
+  total: number;
+  selectedNodeId: string | null;
+  macros: Record<string, string>;
+  onUpdate: (patch: Partial<ClaimItem>) => void;
+  onMove: (dir: -1 | 1) => void;
+  onDelete: () => void;
+  onOpenNode: (nodeId: string) => void;
+  onOpenSubDeck: (deckId: string) => void;
+  onAddChildNode: () => void;
+  onAddChildDeck: () => void;
+  onRequestAttachDeck: () => void;
+  onExtractChildDeck: (deck: DeckItem) => void;
+  onDeleteChild: (childId: string) => void;
+}
+
+function ClaimRow({
+  claim,
+  index,
+  total,
+  selectedNodeId,
+  macros,
+  onUpdate,
+  onMove,
+  onDelete,
+  onOpenNode,
+  onOpenSubDeck,
+  onAddChildNode,
+  onAddChildDeck,
+  onRequestAttachDeck,
+  onExtractChildDeck,
+  onDeleteChild,
+}: ClaimRowProps) {
+  const [editingSentence, setEditingSentence] = useState(
+    () => claim.topicSentence.trim().length === 0
+  );
+  const [editingFormula, setEditingFormula] = useState(false);
+  const [editingCode, setEditingCode] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pinnedTray, setPinnedTray] = useState(false);
+
+  const renderedSentence = useMemo(
+    () => renderInlineMathText(claim.topicSentence, macros),
+    [claim.topicSentence, macros]
+  );
+
+  const renderedFormula = useMemo(
+    () => renderFormulaToHtml(claim.keyFormula, macros),
+    [claim.keyFormula, macros]
+  );
+
+  const childCounts = useMemo(() => countClaimChildren(claim), [claim]);
+  const hasSelectedNode = claim.children.some(
+    (c) => c.kind === 'node' && c.id === selectedNodeId
+  );
+
+  const showChildrenTray = hovered || pinnedTray || hasSelectedNode;
+
+  const summaryLabel = (() => {
+    if (childCounts.total === 0) return '子なし';
+    const parts: string[] = [];
+    if (childCounts.decks > 0) parts.push(`Deck ${childCounts.decks}`);
+    if (childCounts.nodes > 0) parts.push(`Node ${childCounts.nodes}`);
+    return parts.join(' · ');
+  })();
+
+  const handleOpenCodeEditor = () => {
+    if (!claim.keyCode) {
+      onUpdate({ keyCode: { language: 'python', code: '' } });
+    }
+    setEditingCode(true);
+  };
+
+  const handleCloseCodeEditor = () => {
+    setEditingCode(false);
+    if (claim.keyCode && !claim.keyCode.code.trim()) {
+      onUpdate({ keyCode: undefined });
+    }
+  };
+
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      className={`group relative border-l-2 py-4 pl-5 pr-3 transition ${
+        hasSelectedNode
+          ? 'border-[#2B4C7E] bg-[#FAF9F6]'
+          : 'border-transparent hover:border-[#CFC9BC] hover:bg-[#FCFBF9]'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          {/* Topic Sentence */}
+          {editingSentence ? (
+            <input
+              type="text"
+              autoFocus
+              value={claim.topicSentence}
+              onChange={(e) => onUpdate({ topicSentence: e.target.value })}
+              onBlur={() => {
+                if (claim.topicSentence.trim()) setEditingSentence(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && claim.topicSentence.trim()) {
+                  setEditingSentence(false);
+                }
+              }}
+              placeholder="トピックセンテンス（1文の主張、$...$ で数式可）"
+              className="font-editorial w-full border-b border-[#2B4C7E] bg-transparent pb-0.5 text-[16px] leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none"
+            />
+          ) : (
+            <div
+              onDoubleClick={() => setEditingSentence(true)}
+              className="font-editorial text-[16px] leading-relaxed text-[#1B1A18]"
+              dangerouslySetInnerHTML={{
+                __html:
+                  renderedSentence ||
+                  '<span class="text-[#9E9990]">（主張を入力）</span>',
+              }}
+            />
+          )}
+
+          {/* Optional Key Formula */}
+          {editingFormula ? (
+            <div className="mt-2.5">
+              <input
+                type="text"
+                autoFocus
+                value={claim.keyFormula}
+                onChange={(e) => onUpdate({ keyFormula: e.target.value })}
+                onBlur={() => setEditingFormula(false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    setEditingFormula(false);
+                  }
+                }}
+                placeholder="代表数式（LaTeX、$$不要）"
+                className="w-full border border-[#CFC9BC] bg-white px-2.5 py-1.5 font-mono text-xs text-[#1B1A18] placeholder:text-[#9E9990] focus:border-[#2B4C7E] focus:outline-none"
+              />
+            </div>
+          ) : renderedFormula ? (
+            <div
+              onClick={() => setEditingFormula(true)}
+              title="クリックして数式を編集"
+              className="shirube-formula mt-2 cursor-text text-[#2C2A27]"
+              dangerouslySetInnerHTML={{ __html: renderedFormula }}
+            />
+          ) : null}
+
+          {/* Optional Short Code Block on Deck */}
+          {editingCode && claim.keyCode ? (
+            <div className="mt-2.5 border border-[#CFC9BC] bg-[#FAF9F6] p-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={claim.keyCode.language}
+                    onChange={(e) =>
+                      onUpdate({
+                        keyCode: { ...claim.keyCode!, language: e.target.value },
+                      })
+                    }
+                    className="border border-[#CFC9BC] bg-white px-1.5 py-0.5 font-mono text-[11px] text-[#1B1A18] focus:outline-none"
+                  >
+                    {SNIPPET_LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[10px] text-[#8F8A80]">
+                    短いスニペット向け（長文コードは子 Node に記述）
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdate({ keyCode: undefined });
+                      setEditingCode(false);
+                    }}
+                    className="text-[#8F8A80] hover:text-[#9B2C2C] cursor-pointer"
+                  >
+                    削除
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseCodeEditor}
+                    className="border border-[#1B1A18] bg-[#1B1A18] px-2 py-0.5 text-[#FAF9F6] cursor-pointer"
+                  >
+                    完了
+                  </button>
+                </div>
+              </div>
+              <textarea
+                autoFocus
+                rows={4}
+                value={claim.keyCode.code}
+                onChange={(e) =>
+                  onUpdate({
+                    keyCode: { ...claim.keyCode!, code: e.target.value },
+                  })
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Tab') {
+                    e.preventDefault();
+                    const el = e.currentTarget;
+                    const start = el.selectionStart;
+                    const end = el.selectionEnd;
+                    const val = claim.keyCode!.code;
+                    onUpdate({
+                      keyCode: {
+                        ...claim.keyCode!,
+                        code: `${val.slice(0, start)}  ${val.slice(end)}`,
+                      },
+                    });
+                    requestAnimationFrame(() => {
+                      el.setSelectionRange(start + 2, start + 2);
+                    });
+                  } else if (e.key === 'Escape') {
+                    handleCloseCodeEditor();
+                  }
+                }}
+                spellCheck={false}
+                placeholder="短いコードスニペット..."
+                className="w-full resize-y border border-[#E6E2D8] bg-white p-2 font-mono text-xs leading-relaxed text-[#1B1A18] focus:border-[#2B4C7E] focus:outline-none"
+              />
+            </div>
+          ) : claim.keyCode && claim.keyCode.code.trim() ? (
+            <div className="mt-2.5">
+              <CodeBlockView
+                snippet={claim.keyCode}
+                onClick={() => setEditingCode(true)}
+                className="cursor-text"
+              />
+            </div>
+          ) : null}
+
+          {/* Quiet Child Count Indicator & Inline Controls */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#8F8A80]">
+            <button
+              type="button"
+              onClick={() => setPinnedTray((v) => !v)}
+              title="クリックして子一覧を開閉"
+              className={`inline-flex items-center gap-1.5 transition cursor-pointer ${
+                pinnedTray
+                  ? 'font-medium text-[#2B4C7E]'
+                  : childCounts.total > 0
+                  ? 'text-[#5C5850] hover:text-[#1B1A18]'
+                  : 'text-[#A6A198] hover:text-[#1B1A18]'
+              }`}
+            >
+              {childCounts.total > 0 && (
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]/70" />
+              )}
+              <span>{summaryLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEditingSentence(true)}
+              className="opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
+            >
+              文を編集
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEditingFormula(true)}
+              className="opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
+            >
+              {claim.keyFormula.trim() ? '数式を編集' : '+ 数式'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenCodeEditor}
+              className="opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
+            >
+              {claim.keyCode?.code.trim() ? 'コードを編集' : '+ コード'}
+            </button>
+          </div>
+
+          {/* Hover-Revealed Children Tray (Nodes & Sub-Decks) */}
+          {showChildrenTray && (
+            <div className="mt-2.5 border-t border-[#ECE8DF] pt-2.5">
+              {claim.children.length > 0 && (
+                <ul className="mb-2 space-y-1">
+                  {claim.children.map((child) => {
+                    const isActiveNode =
+                      child.kind === 'node' && child.id === selectedNodeId;
+                    return (
+                      <li
+                        key={child.id}
+                        className="group/child flex items-center justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            child.kind === 'node'
+                              ? onOpenNode(child.id)
+                              : onOpenSubDeck(child.id)
+                          }
+                          className={`flex min-w-0 flex-1 items-center gap-2 px-2 py-1 -ml-2 text-left text-xs transition cursor-pointer ${
+                            isActiveNode
+                              ? 'bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
+                              : 'text-[#3A3732] hover:bg-[#F0EDE6] hover:text-[#1B1A18]'
+                          }`}
+                        >
+                          {child.kind === 'deck' ? (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-[#2B4C7E]" />
+                          ) : (
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" />
+                          )}
+                          <span className="truncate">
+                            {child.title ||
+                              (child.kind === 'deck' ? '無題の Deck' : '無題の Node')}
+                          </span>
+                          {child.kind === 'node' && (
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                child.status === 'verified'
+                                  ? 'bg-[#2C5E47]'
+                                  : 'bg-[#B07D36]'
+                              }`}
+                              title={child.status === 'verified' ? '検証済' : '下書き'}
+                            />
+                          )}
+                          {child.kind === 'deck' && (
+                            <ChevronRight className="ml-auto h-3 w-3 shrink-0 text-[#8F8A80]" />
+                          )}
+                        </button>
+                        {child.kind === 'deck' && (
+                          <button
+                            type="button"
+                            onClick={() => onExtractChildDeck(child)}
+                            title="独立した別文書として切り出す"
+                            className="p-1 text-[#9E9990] opacity-0 transition group-hover/child:opacity-100 hover:text-[#2B4C7E] cursor-pointer"
+                          >
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `${child.kind === 'deck' ? 'Deck' : 'Node'}「${child.title || '無題'}」を削除しますか？`
+                              )
+                            ) {
+                              onDeleteChild(child.id);
+                            }
+                          }}
+                          title="削除"
+                          className="p-1 text-[#9E9990] opacity-0 transition group-hover/child:opacity-100 hover:text-[#9B2C2C] cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#6E6A63]">
+                <button
+                  type="button"
+                  onClick={onAddChildNode}
+                  className="inline-flex items-center gap-1 transition hover:text-[#1B1A18] cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  Node を追加
+                </button>
+                <button
+                  type="button"
+                  onClick={onAddChildDeck}
+                  className="inline-flex items-center gap-1 transition hover:text-[#2B4C7E] cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  Deck を追加
+                </button>
+                <button
+                  type="button"
+                  onClick={onRequestAttachDeck}
+                  className="inline-flex items-center gap-1 transition hover:text-[#2B4C7E] cursor-pointer"
+                >
+                  <Folder className="h-3 w-3" />
+                  別文書を子 Deck に
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Reorder & Delete Claim */}
+        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => onMove(-1)}
+            title="上へ移動"
+            className="p-1 text-[#8F8A80] hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={index === total - 1}
+            onClick={() => onMove(1)}
+            title="下へ移動"
+            className="p-1 text-[#8F8A80] hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            title="この主張を削除"
+            className="p-1 text-[#8F8A80] hover:text-[#9B2C2C] cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function DocumentEditorView({
+  document,
+  allDocuments,
+  saveState,
+  featureConfig,
+  account,
+  linkedDirHandle,
+  onOpenExternalSync,
+  onOpenPlanModal,
+  onChangeDocument,
+  onExtractSubDeck,
+  onOpenDocument,
+  onGoHome,
+}: DocumentEditorViewProps) {
+  const [deckPath, setDeckPath] = useState<string[]>([document.root.id]);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [showTreeDrawer, setShowTreeDrawer] = useState(false);
+  const [showMacroModal, setShowMacroModal] = useState(false);
+  const [showSlideViewer, setShowSlideViewer] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [attachTarget, setAttachTarget] = useState<{
+    sectionId: string;
+    claimId: string;
+  } | null>(null);
+  const [extractedDoc, setExtractedDoc] = useState<ShirubeDocument | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [isWide, setIsWide] = useState(true);
+  const [nodeExpanded, setNodeExpanded] = useState(false);
+  /** Split percentage allocated to the Deck pane (horizontal on wide, vertical on narrow/half-screen) */
+  const [splitPercent, setSplitPercent] = useState(54);
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(ZOOM_STORAGE_KEY));
+      if (ZOOM_STEPS.includes(saved)) {
+        setZoomPercent(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const updateZoom = (next: number) => {
+    setZoomPercent(next);
+    try {
+      window.localStorage.setItem(ZOOM_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const stepZoom = (dir: -1 | 1) => {
+    setZoomPercent((curr) => {
+      const idx = ZOOM_STEPS.indexOf(curr);
+      const baseIdx = idx === -1 ? ZOOM_STEPS.indexOf(100) : idx;
+      const next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, baseIdx + dir))];
+      try {
+        window.localStorage.setItem(ZOOM_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsWide(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const handleStartResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+
+    const onMove = (ev: PointerEvent) => {
+      const ratio = isWide
+        ? ((ev.clientX - rect.left) / rect.width) * 100
+        : ((ev.clientY - rect.top) / rect.height) * 100;
+      const clamped = Math.min(72, Math.max(28, ratio));
+      setSplitPercent(clamped);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const trail = useMemo(
+    () => resolveDeckTrail(document.root, deckPath),
+    [document.root, deckPath]
+  );
+  const currentDeck = trail[trail.length - 1];
+
+  const activeNodeContext = useMemo(
+    () =>
+      selectedNodeId ? findDirectNodeInDeck(currentDeck, selectedNodeId) : null,
+    [currentDeck, selectedNodeId]
+  );
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, 3000);
+  };
+
+  // Keyboard shortcuts: Cmd/Ctrl + S (save feedback), Cmd/Ctrl + =/-/0 (editor zoom)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        if (linkedDirHandle) {
+          void writeDocumentToDirectoryHandle(linkedDirHandle, document)
+            .then(({ fileCount }) => {
+              notify(`フォルダ「${linkedDirHandle.name}」へ上書き保存しました (${fileCount} ファイル)`);
+            })
+            .catch(() => {
+              notify('ローカルフォルダへの保存に失敗しました');
+            });
+        } else {
+          notify('IndexedDB に自動保存されています');
+        }
+      } else if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        stepZoom(1);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        stepZoom(-1);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        updateZoom(100);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [linkedDirHandle, document]);
+
+  const mutateCurrentDeck = (updater: (d: DeckItem) => DeckItem) => {
+    onChangeDocument((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      root: updateDeckById(prev.root, currentDeck.id, updater),
+    }));
+  };
+
+  // --- Deck & Section Mutations ---
+
+  const updateDeckMeta = (patch: Partial<Pick<DeckItem, 'title' | 'subtitle'>>) => {
+    mutateCurrentDeck((d) => ({ ...d, ...patch }));
+  };
+
+  const updateSectionHeading = (sectionId: string, heading: string) => {
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId ? { ...s, heading } : s
+      ),
+    }));
+  };
+
+  const insertSectionAt = (index: number) => {
+    const newSec: DeckSection = {
+      id: makeId('sec'),
+      heading: '',
+      claims: [
+        {
+          id: makeId('claim'),
+          topicSentence: '',
+          keyFormula: '',
+          children: [],
+        },
+      ],
+    };
+    mutateCurrentDeck((d) => {
+      const next = [...d.sections];
+      next.splice(index, 0, newSec);
+      return { ...d, sections: next };
+    });
+  };
+
+  const moveSection = (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= currentDeck.sections.length) return;
+    mutateCurrentDeck((d) => {
+      const next = [...d.sections];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      return { ...d, sections: next };
+    });
+  };
+
+  const deleteSection = (sectionId: string) => {
+    if (currentDeck.sections.length <= 1) return;
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.filter((s) => s.id !== sectionId),
+    }));
+  };
+
+  // --- Claim & Tree Child Mutations ---
+
+  const addClaim = (sectionId: string) => {
+    const newClaim: ClaimItem = {
+      id: makeId('claim'),
+      topicSentence: '',
+      keyFormula: '',
+      children: [],
+    };
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId ? { ...s, claims: [...s.claims, newClaim] } : s
+      ),
+    }));
+  };
+
+  const updateClaim = (
+    sectionId: string,
+    claimId: string,
+    patch: Partial<ClaimItem>
+  ) => {
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === claimId ? { ...c, ...patch } : c
+              ),
+            }
+          : s
+      ),
+    }));
+  };
+
+  const moveClaim = (sectionId: string, index: number, dir: -1 | 1) => {
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        const target = index + dir;
+        if (target < 0 || target >= s.claims.length) return s;
+        const nextClaims = [...s.claims];
+        const [item] = nextClaims.splice(index, 1);
+        nextClaims.splice(target, 0, item);
+        return { ...s, claims: nextClaims };
+      }),
+    }));
+  };
+
+  const deleteClaim = (sectionId: string, claimId: string) => {
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? { ...s, claims: s.claims.filter((c) => c.id !== claimId) }
+          : s
+      ),
+    }));
+  };
+
+  const addChildNode = (sectionId: string, claimId: string) => {
+    const newNode: NodeItem = {
+      kind: 'node',
+      id: makeId('node'),
+      title: '新しい根拠',
+      status: 'draft',
+      content: '',
+    };
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === claimId
+                  ? { ...c, children: [...c.children, newNode] }
+                  : c
+              ),
+            }
+          : s
+      ),
+    }));
+    setSelectedNodeId(newNode.id);
+  };
+
+  const addChildDeck = (sectionId: string, claimId: string) => {
+    const newDeck: DeckItem = {
+      kind: 'deck',
+      id: makeId('deck'),
+      title: '新しいサブデッキ',
+      subtitle: '',
+      sections: [
+        {
+          id: makeId('sec'),
+          heading: '',
+          claims: [
+            {
+              id: makeId('claim'),
+              topicSentence: '',
+              keyFormula: '',
+              children: [],
+            },
+          ],
+        },
+      ],
+    };
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === claimId
+                  ? { ...c, children: [...c.children, newDeck] }
+                  : c
+              ),
+            }
+          : s
+      ),
+    }));
+    setDeckPath([...trail.map((t) => t.id), newDeck.id]);
+    setSelectedNodeId(null);
+  };
+
+  const updateChildNode = (
+    sectionId: string,
+    claimId: string,
+    nodeId: string,
+    patch: Partial<NodeItem>
+  ) => {
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === claimId
+                  ? {
+                      ...c,
+                      children: c.children.map((ch) =>
+                        ch.kind === 'node' && ch.id === nodeId
+                          ? { ...ch, ...patch }
+                          : ch
+                      ),
+                    }
+                  : c
+              ),
+            }
+          : s
+      ),
+    }));
+  };
+
+  const deleteChild = (sectionId: string, claimId: string, childId: string) => {
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === claimId
+                  ? {
+                      ...c,
+                      children: c.children.filter((ch) => ch.id !== childId),
+                    }
+                  : c
+              ),
+            }
+          : s
+      ),
+    }));
+    if (selectedNodeId === childId) {
+      setSelectedNodeId(null);
+    }
+  };
+
+  const attachExternalDeck = (
+    sectionId: string,
+    claimId: string,
+    sourceDeck: DeckItem,
+    sourceMacros: Record<string, string>
+  ) => {
+    const cloned = cloneDeckWithFreshIds(sourceDeck);
+    onChangeDocument((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      macros: { ...sourceMacros, ...prev.macros },
+      root: updateDeckById(prev.root, currentDeck.id, (d) => ({
+        ...d,
+        sections: d.sections.map((s) =>
+          s.id === sectionId
+            ? {
+                ...s,
+                claims: s.claims.map((c) =>
+                  c.id === claimId
+                    ? { ...c, children: [...c.children, cloned] }
+                    : c
+                ),
+              }
+            : s
+        ),
+      })),
+    }));
+    notify(`「${cloned.title || '無題の Deck'}」を子 Deck として取り込みました`);
+  };
+
+  const handleExtractDeckToStandalone = async (deck: DeckItem) => {
+    const created = await onExtractSubDeck(deck, document.macros);
+    setExtractedDoc(created);
+    setToast(`「${created.root.title || '無題の Deck'}」を独立文書として切り出しました`);
+    setTimeout(() => {
+      setExtractedDoc((curr) => (curr?.id === created.id ? null : curr));
+      setToast((curr) =>
+        curr === `「${created.root.title || '無題の Deck'}」を独立文書として切り出しました`
+          ? null
+          : curr
+      );
+    }, 6000);
+  };
+
+  const handleOpenSubDeck = (subDeckId: string) => {
+    setDeckPath([...trail.map((t) => t.id), subDeckId]);
+    setSelectedNodeId(null);
+  };
+
+  const handleSaveMacros = (macros: Record<string, string>) => {
+    onChangeDocument((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      macros,
+    }));
+    notify('LaTeX マクロを更新しました');
+  };
+
+  const handleExportZip = async () => {
+    await exportDocumentToFolderZip(document);
+    notify('フォルダ構造の ZIP ファイルを書き出しました');
+  };
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#F7F5F0] text-[#1B1A18]">
+      {/* Minimal Editorial Top Bar */}
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#E6E2D8] bg-[#FAF9F6] px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="inline-flex shrink-0 items-center gap-1.5 text-xs text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            一覧
+          </button>
+          <span className="text-[#CFC9BC]">/</span>
+          <ShirubeLogo size="sm" showWordmark={false} />
+          <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
+            {saveState === 'saving' ? '保存中...' : '保存済'}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2.5 text-xs sm:gap-3.5">
+          {/* Compact Editor Zoom Controls */}
+          <div
+            aria-label="エディタの拡大・縮小"
+            className="inline-flex items-center border border-[#E6E2D8] bg-white text-[11px] text-[#5C5850]"
+          >
+            <button
+              type="button"
+              onClick={() => stepZoom(-1)}
+              disabled={zoomPercent <= ZOOM_STEPS[0]}
+              title="縮小 (Ctrl/Cmd + -)"
+              className="px-1.5 py-0.5 transition hover:bg-[#F7F5F0] hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateZoom(100)}
+              title="100% に戻す (Ctrl/Cmd + 0)"
+              className="min-w-[38px] border-x border-[#E6E2D8] px-1 py-0.5 text-center font-mono text-[10px] transition hover:bg-[#F7F5F0] hover:text-[#1B1A18] cursor-pointer"
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              onClick={() => stepZoom(1)}
+              disabled={zoomPercent >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+              title="拡大 (Ctrl/Cmd + +)"
+              className="px-1.5 py-0.5 transition hover:bg-[#F7F5F0] hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowTreeDrawer((v) => !v)}
+            className={`inline-flex items-center gap-1 transition cursor-pointer ${
+              showTreeDrawer
+                ? 'font-medium text-[#2B4C7E]'
+                : 'text-[#5C5850] hover:text-[#1B1A18]'
+            }`}
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">木構造</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSlideViewer(true)}
+            className="inline-flex items-center gap-1.5 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+          >
+            <Presentation className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">スライド</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowMacroModal(true)}
+            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+          >
+            <Sigma className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">マクロ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenExternalSync}
+            title={
+              linkedDirHandle
+                ? `同期中: ${linkedDirHandle.name}`
+                : '外部サービス連携（ローカルフォルダ同期・GitHub・Google Drive）'
+            }
+            className={`inline-flex items-center gap-1 transition cursor-pointer ${
+              linkedDirHandle
+                ? 'font-medium text-[#2C5E47]'
+                : 'text-[#5C5850] hover:text-[#1B1A18]'
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {linkedDirHandle ? '同期済' : '連携'}
+            </span>
+          </button>
+
+          {featureConfig.cloudFeaturesEnabled && (
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">共有</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleExportZip()}
+            className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-3 py-1 text-xs text-[#FAF9F6] transition hover:bg-[#33312D] cursor-pointer"
+          >
+            <Download className="h-3 w-3" />
+            エクスポート
+          </button>
+        </div>
+      </header>
+
+      {/* Tree Breadcrumb Bar (shown when inside a nested sub-Deck) */}
+      {trail.length > 1 && (
+        <nav
+          aria-label="Deck 階層"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E6E2D8] bg-white px-6 py-2 text-xs text-[#6E6A63]"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            {trail.map((item, idx) => {
+              const isLast = idx === trail.length - 1;
+              return (
+                <React.Fragment key={item.id}>
+                  {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-[#CFC9BC]" />}
+                  {isLast ? (
+                    <span className="font-editorial truncate font-medium text-[#1B1A18]">
+                      {item.title || '無題の Deck'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeckPath(trail.slice(0, idx + 1).map((t) => t.id));
+                        setSelectedNodeId(null);
+                      }}
+                      className="font-editorial truncate hover:text-[#2B4C7E] cursor-pointer"
+                    >
+                      {item.title || '無題の Deck'}
+                    </button>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleExtractDeckToStandalone(currentDeck)}
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[#2B4C7E] transition hover:underline cursor-pointer"
+          >
+            <ArrowUpRight className="h-3 w-3" />
+            独立文書として切り出す
+          </button>
+        </nav>
+      )}
+
+      {/* Main Body: Optional Tree Drawer + Responsive Split (Side-by-side on wide, Top/Bottom on half-screen) */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {showTreeDrawer && (
+          <TreeOutlineDrawer
+            root={document.root}
+            currentDeckId={currentDeck.id}
+            selectedNodeId={selectedNodeId}
+            onNavigateDeck={(path) => {
+              setDeckPath(path);
+              setSelectedNodeId(null);
+              setNodeExpanded(false);
+            }}
+            onNavigateNode={(path, nodeId) => {
+              setDeckPath(path);
+              setSelectedNodeId(nodeId);
+            }}
+            onClose={() => setShowTreeDrawer(false)}
+          />
+        )}
+
+        <div
+          ref={splitContainerRef}
+          className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+            isWide ? 'flex-row' : 'flex-col'
+          }`}
+        >
+          {/* Deck Paper Sheet (hidden only when Node is explicitly expanded to full view) */}
+          {!(activeNodeContext && nodeExpanded) && (
+            <main
+              style={
+                activeNodeContext
+                  ? isWide
+                    ? { width: `${splitPercent}%` }
+                    : { height: `${splitPercent}%` }
+                  : undefined
+              }
+              className={`min-h-0 min-w-0 overflow-y-auto bg-white ${
+                activeNodeContext ? 'shrink-0' : 'flex-1'
+              }`}
+            >
+              <article
+                style={{ zoom: `${zoomPercent}%` }}
+                className="mx-auto max-w-3xl px-4 py-7 sm:px-8 sm:py-10 lg:px-14 lg:py-12"
+              >
+            {/* Deck Title Block */}
+            <header className="border-b border-[#CFC9BC] pb-5 sm:pb-6">
+              <input
+                type="text"
+                value={currentDeck.title}
+                onChange={(e) => updateDeckMeta({ title: e.target.value })}
+                placeholder="Deck タイトル"
+                className="font-editorial w-full bg-transparent text-xl font-semibold tracking-tight text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none sm:text-2xl lg:text-[28px]"
+              />
+              <input
+                type="text"
+                value={currentDeck.subtitle}
+                onChange={(e) => updateDeckMeta({ subtitle: e.target.value })}
+                placeholder="副題（任意）"
+                className="mt-1.5 w-full bg-transparent text-xs text-[#6E6A63] placeholder:text-[#B5B0A6] focus:outline-none"
+              />
+            </header>
+
+            {/* Sections with Colab-style between-section insertion dividers */}
+            <div className="mt-6">
+              <SectionInsertDivider onInsert={() => insertSectionAt(0)} />
+
+              {currentDeck.sections.map((section, sIdx) => (
+                <React.Fragment key={section.id}>
+                  <section className="group/sec py-3">
+                    {/* Section Heading */}
+                    <div className="flex items-start gap-3 border-b border-[#E6E2D8] pb-3">
+                      <span className="mt-1 font-mono text-xs text-[#8F8A80]">
+                        {String(sIdx + 1).padStart(2, '0')}
+                      </span>
+                      <input
+                        type="text"
+                        value={section.heading}
+                        onChange={(e) =>
+                          updateSectionHeading(section.id, e.target.value)
+                        }
+                        placeholder="セクションの大主張（スライドの見出し）"
+                        className="font-editorial min-w-0 flex-1 bg-transparent text-base font-semibold leading-snug text-[#1B1A18] placeholder:text-[#B5B0A6] focus:outline-none sm:text-lg"
+                      />
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover/sec:opacity-100">
+                        <button
+                          type="button"
+                          disabled={sIdx === 0}
+                          onClick={() => moveSection(sIdx, -1)}
+                          title="上へ"
+                          className="p-1 text-[#8F8A80] hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sIdx === currentDeck.sections.length - 1}
+                          onClick={() => moveSection(sIdx, 1)}
+                          title="下へ"
+                          className="p-1 text-[#8F8A80] hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        {currentDeck.sections.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm('このセクションを削除しますか？')) {
+                                deleteSection(section.id);
+                              }
+                            }}
+                            title="削除"
+                            className="p-1 text-[#8F8A80] hover:text-[#9B2C2C] cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Topic Sentences */}
+                    <div className="mt-3 divide-y divide-[#F2EFE8]">
+                      {section.claims.map((claim, cIdx) => (
+                        <ClaimRow
+                          key={claim.id}
+                          claim={claim}
+                          index={cIdx}
+                          total={section.claims.length}
+                          selectedNodeId={selectedNodeId}
+                          macros={document.macros}
+                          onUpdate={(patch) =>
+                            updateClaim(section.id, claim.id, patch)
+                          }
+                          onMove={(dir) => moveClaim(section.id, cIdx, dir)}
+                          onDelete={() => deleteClaim(section.id, claim.id)}
+                          onOpenNode={(nodeId) => setSelectedNodeId(nodeId)}
+                          onOpenSubDeck={handleOpenSubDeck}
+                          onAddChildNode={() => addChildNode(section.id, claim.id)}
+                          onAddChildDeck={() => addChildDeck(section.id, claim.id)}
+                          onRequestAttachDeck={() =>
+                            setAttachTarget({
+                              sectionId: section.id,
+                              claimId: claim.id,
+                            })
+                          }
+                          onExtractChildDeck={(deck) =>
+                            void handleExtractDeckToStandalone(deck)
+                          }
+                          onDeleteChild={(childId) =>
+                            deleteChild(section.id, claim.id, childId)
+                          }
+                        />
+                      ))}
+                    </div>
+
+                    {/* Add Topic Sentence */}
+                    <div className="mt-2 pl-5">
+                      <button
+                        type="button"
+                        onClick={() => addClaim(section.id)}
+                        className="inline-flex items-center gap-1 py-1.5 text-xs text-[#8F8A80] transition hover:text-[#1B1A18] cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        トピックセンテンスを追加
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Colab-style insertion divider after each section */}
+                  <SectionInsertDivider
+                    onInsert={() => insertSectionAt(sIdx + 1)}
+                    alwaysVisible={sIdx === currentDeck.sections.length - 1}
+                  />
+                </React.Fragment>
+              ))}
+            </div>
+              </article>
+            </main>
+          )}
+
+          {/* Draggable Resize Handle (vertical bar on wide, horizontal bar on half-screen) */}
+          {activeNodeContext && !nodeExpanded && (
+            <div
+              role="separator"
+              aria-orientation={isWide ? 'vertical' : 'horizontal'}
+              title="ドラッグして分割比率を調整"
+              onPointerDown={handleStartResize}
+              className={`shrink-0 bg-[#E6E2D8] transition hover:bg-[#2B4C7E]/50 ${
+                isWide
+                  ? 'w-1 cursor-col-resize'
+                  : 'h-1.5 cursor-row-resize'
+              }`}
+            />
+          )}
+
+          {/* Selected Child Node Panel */}
+          {activeNodeContext && (
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <EvidencePanel
+                key={activeNodeContext.node.id}
+                claim={activeNodeContext.claim}
+                node={activeNodeContext.node}
+                macros={document.macros}
+                zoomPercent={zoomPercent}
+                expanded={nodeExpanded}
+                onToggleExpand={() => setNodeExpanded((v) => !v)}
+                onUpdateNode={(patch) =>
+                  updateChildNode(
+                    activeNodeContext.sectionId,
+                    activeNodeContext.claim.id,
+                    activeNodeContext.node.id,
+                    patch
+                  )
+                }
+                onDeleteNode={() => {
+                  deleteChild(
+                    activeNodeContext.sectionId,
+                    activeNodeContext.claim.id,
+                    activeNodeContext.node.id
+                  );
+                  setNodeExpanded(false);
+                }}
+                onClose={() => {
+                  setSelectedNodeId(null);
+                  setNodeExpanded(false);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Modals */}
+      {showMacroModal && (
+        <MacroModal
+          macros={document.macros}
+          onSave={handleSaveMacros}
+          onClose={() => setShowMacroModal(false)}
+        />
+      )}
+
+      {showSlideViewer && (
+        <SlideViewerModal
+          rootDeck={currentDeck}
+          macros={document.macros}
+          onClose={() => setShowSlideViewer(false)}
+        />
+      )}
+
+      {featureConfig.cloudFeaturesEnabled && showShareModal && (
+        <ShareModal
+          document={document}
+          config={featureConfig}
+          account={account}
+          onOpenPlanModal={onOpenPlanModal}
+          onClose={() => setShowShareModal(false)}
+        />
+      )}
+
+      {attachTarget && (
+        <AttachDeckModal
+          currentDocumentId={document.id}
+          availableDocuments={allDocuments}
+          onAttachDeck={(deck, macros) =>
+            attachExternalDeck(
+              attachTarget.sectionId,
+              attachTarget.claimId,
+              deck,
+              macros
+            )
+          }
+          onClose={() => setAttachTarget(null)}
+        />
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs text-[#FAF9F6]">
+          <span>{toast}</span>
+          {extractedDoc && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = extractedDoc;
+                setExtractedDoc(null);
+                setToast(null);
+                onOpenDocument(target);
+              }}
+              className="underline underline-offset-2 text-[#9EC1F0] hover:text-white cursor-pointer"
+            >
+              開く
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

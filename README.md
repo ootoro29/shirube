@@ -1,0 +1,178 @@
+# 導（Shirube）
+
+**未来の自分と他者を導く、木構造の構造化エディタ**
+
+導（Shirube）は、日々の学習や研究開発における論理の骨格（**Deck**）と根拠・導出・実装コード（**Node**）を**再帰的な木構造**として整理・蓄積するためのローカルファーストな Web エディタです。
+
+設計思想および技術仕様の詳細は [CONCEPT.md](./CONCEPT.md) と [ARCHITECTURE.md](./ARCHITECTURE.md) を参照してください。
+
+---
+
+## 木構造モデル（Deck と Node）
+
+導（Shirube）は文書全体を **1つの木（Tree）** として扱います。
+
+```text
+Root (Deck) ─── 必ず Deck（セクションとトピックセンテンスの骨格）
+ ├── Claim (トピックセンテンス)
+ │    ├── Node (葉: 証明・導出・長文コード・参考文献)
+ │    └── Node (葉: 同じ主張に複数紐づけ可能)
+ └── Claim (トピックセンテンス)
+      └── Sub-Deck (節: さらに深い Deck へ展開可能)
+           └── Claim
+                └── Node (葉)
+```
+
+- **根（Root）と節（中間ノード）はすべて `Deck`**: セクション見出しとトピックセンテンス（＋任意の代表数式・短いコードスニペット）で構成されます。
+- **葉（末端）は `Node`**: 根拠・導出・長文コード・参考文献を自由な粒度で記述する Markdown + LaTeX 文書です。
+- **既定の深さ 2 から自在にスケール**: 普段は「ルート Deck → 子 Node」の 2 階層でシンプルに使い、必要に応じて子 Deck を追加して深い階層へ拡張できます。
+- **ホバーで静かに展開**: 骨格ビュー・スライド表示のどちらでも、既定では子の本文は表示されず、トピックセンテンスにマウスを合わせたときに紐づく子（Node / Deck）一覧が現れて個別に開けます。子の設定は必須ではありません。
+
+---
+
+## 主な機能
+
+- **構造化ファーストの編集 UI**
+  - アプリ側が最初から「セクション → トピックセンテンス → 子（Node / Deck）」の構造を提供するため、Markdown の記法ルールを気にせず論理骨格を組み立てられます。
+  - **Colab 風のセクション間インサート**: セクションとセクションの間にマウスを合わせて、任意の位置へ新しいセクションを直接挿入できます。
+  - **折りたたみ式「木構造」アウトライン**: ヘッダーの「木構造」から全体の階層を一望し、任意の Deck / Node へ即座に移動できます。
+- **高レベル LaTeX 数式＆カスタムマクロ**
+  - `aligned` 環境を含む複数行ディスプレイ数式と、文書共通のカスタム LaTeX マクロ（`\R`, `\bm`, `\argmin` 等）をリアルタイムにレンダリングします。
+- **コードブロック対応**
+  - **Deck 上**: トピックセンテンス直下に短いコードスニペット（言語選択・ワンクリックコピー付き）を添えられます。
+  - **Node 上**: 長文コードの執筆に対応（言語選択付きコードブロック挿入、`aligned` 数式挿入、`Tab` インデント、プレビューでのワンクリックコピー）。
+- **スライド表示＆ドリルダウン**
+  - Deck のセクション単位でスライド通読でき（`←` / `→` / `Esc` キー対応）、スライド上のトピックセンテンスにマウスを合わせて子 Node を右ペインへ展開したり、子 Deck のスライドへ潜ったりできます。
+- **文書の合成と分解（Deck の融合・切り出し）**
+  - すべての文書の根が必ず `Deck` である構造を活かし、任意のトピックセンテンスの子 `Deck` として**保存済みの別文書**や**ローカルのディレクトリ／ZIP**をそのまま融合できます（カスタム LaTeX マクロも自動マージ）。
+  - 逆に、育った子 `Deck` をパンくずバーやホバーメニューから**独立した別文書として切り出す（分解）**ことも可能です。
+- **ローカルファースト永続化＆ディレクトリ／ZIP 入出力**
+  - アカウント登録不要。ブラウザ内の IndexedDB に自動保存されます（`Cmd/Ctrl + S` で保存確認）。
+  - フォルダ構造のまま ZIP エクスポートでき、インポートは**ローカルのディレクトリ選択・フォルダのドラッグ＆ドロップ**、ZIP、単一 Markdown に対応しています。
+  - 大学数学のサンプル文書（線形代数・微分積分学）を同梱しており、クリックするだけで新しいコピーからすぐに試せます。
+
+---
+
+## エクスポートされるフォルダ構造（ZIP）
+
+「エクスポート」を実行すると、木構造がそのまま標準的なフォルダ＆Markdown 構造の ZIP として書き出されます。VS Code、Git、Marp、Claude Code / Cursor などのコーディングエージェントへそのまま渡して活用できます。
+
+```text
+<root-deck-title>/
+├── _macros.json                        # カスタム LaTeX マクロ定義
+├── deck.md                             # ルート Deck（Frontmatter + # セクション + ## 主張 + 子リンク）
+├── nodes/
+│   ├── symmetric-eigenvector.node.md   # ルート直下の子 Node（Markdown + LaTeX + コード）
+│   └── numpy-verify.node.md
+└── decks/
+    └── <sub-deck>/                     # 子 Deck（再帰ネスト）
+        ├── deck.md
+        └── nodes/
+            └── detail-proof.node.md
+```
+
+インポートは**ローカルディレクトリ（選択／ドラッグ＆ドロップ）**、フォルダ構造の `.zip`、単一の `.md` ファイルのすべてに対応しています。
+
+---
+
+## 配布・利用方法（2つの方式）
+
+導（Shirube）は **Web 版（Cloudflare Pages 等の静的ホスティング）** と **Git によるローカル配布版** の両方に対応しています。
+
+### 1. Web 版で使う
+- デプロイされた URL にアクセスするだけでアカウント不要で利用できます。
+- データはブラウザの IndexedDB に自動保存され、ローカルディレクトリや ZIP との入出力で Git・コーディングエージェントと連携できます。
+
+### 2. Git 配布でローカル実行する（macOS / Linux / Windows 対応）
+
+```bash
+git clone https://github.com/ootoro29/shirube.git
+cd shirube
+```
+
+OS に依存しない共通ランチャー [`scripts/shirube.mjs`](./scripts/shirube.mjs) と、各 OS 向けの起動ラッパーを用意しています。
+
+| OS | 起動コマンド | バージョンアップ | バージョン確認 |
+| :--- | :--- | :--- | :--- |
+| **macOS / Linux / Git Bash** | `./shirube.sh` | `./shirube.sh update` | `./shirube.sh version` |
+| **Windows** | `shirube.bat`（ダブルクリック可） | `shirube.bat update` | `shirube.bat version` |
+| **全 OS 共通（Node.js）** | `node scripts/shirube.mjs` | `node scripts/shirube.mjs update` | `node scripts/shirube.mjs version` |
+
+- 初回起動時に `node_modules` が存在しない場合は自動で `npm install` を実行し、起動完了後にブラウザを自動で開きます（`--port 3001` / `--no-open` オプション対応）。
+
+### バージョン記法とバージョンアップ
+
+- **アプリ本体**: Semantic Versioning（`MAJOR.MINOR.PATCH`、例: `v1.0.0`）を `package.json` で管理し、ランチャー下部および `./shirube.sh version` で確認できます。
+- **データスキーマ**: `shirube_schema: 1` と `shirube_version` をルート `deck.md` の Frontmatter および IndexedDB に記録し、将来のバージョンアップ時も自動マイグレーション（`src/lib/migrations.ts`）により過去の文書資産を安全に引き継ぎます。
+- **アップデート**: `./shirube.sh update`（Windows は `shirube.bat update`）を実行すると、未コミットの変更がないか検証したうえで `git pull --ff-only` と依存パッケージの同期を自動で行います。
+
+### 開発用コマンド・Docker 配信
+
+```bash
+cd tools/shirube
+npm install
+npm run dev          # 開発サーバー (http://localhost:3000)
+npm run typecheck    # TypeScript 型チェック
+npm run build        # 静的エクスポート (out/)
+docker compose up --build  # Nginx コンテナ配信 (http://localhost:8080)
+```
+
+---
+
+## 外部サービス連携（自前サーバー＆DB ゼロでの保存・同期・共有）
+
+データ保存の責任とコストを利用者自身のサービスへ分離できるよう、以下の外部連携を標準搭載しています（ヘッダーの「外部連携 / 連携」から利用可能）。
+
+| やりたいこと | 連携方式 | 仕組み |
+| :--- | :--- | :--- |
+| **クラウド保存＆複数端末同期** | **ローカルフォルダ直接保存**（File System Access API） | Chrome / Edge から Google Drive / Dropbox / iCloud Drive / OneDrive / Git の同期フォルダを直接開いて上書き保存（`Cmd/Ctrl + S` で即時同期）。 |
+| **URL 1 本での閲覧共有** | **GitHub 公開リポジトリ直接読込** | GitHub 上の Shirube フォルダを `https://<domain>/?repo=owner/repo&path=...` の URL で直接読み込み、スライド＆ホバー根拠ビューアとしてそのまま共有。 |
+| **クラウド直接保存（任意）** | **Google Drive クライアント API** | 環境変数 `NEXT_PUBLIC_GOOGLE_CLIENT_ID` を設定するだけで、サーバーを経由せず最小権限（`drive.file`）で Google Drive へ直接保存・読込。 |
+
+---
+
+## 環境変数による機能切替（支援・広告・自前クラウドモック）
+
+支援導線・広告・自前ログイン/容量モックは、**local / web に関係なくそれぞれ独立した環境変数**で ON / OFF できます（設定例は [`.env.example`](./.env.example) を参照）。
+
+```bash
+# ootoro29 活動支援リンク（独立・既定: true / false で非表示）
+NEXT_PUBLIC_SHIRUBE_SUPPORT_ENABLED=true
+NEXT_PUBLIC_SHIRUBE_SUPPORT_URL=https://ofuse.me/ootoro29
+
+# 広告・広告削除課金（独立・既定: false / ?ads=1 で確認可）
+NEXT_PUBLIC_SHIRUBE_ADS_ENABLED=false
+
+# 自前ログイン・保存容量課金モック（独立・既定: false / ?cloud=1 で確認可）
+NEXT_PUBLIC_SHIRUBE_CLOUD_FEATURES=false
+```
+
+---
+
+## Cloudflare Pages デプロイ設定
+
+本アプリは `next.config.ts` で `output: 'export'` を有効にした完全静的サイトです。Cloudflare Pages へデプロイする際は以下を指定します。
+
+| 項目 | 設定値 |
+| :--- | :--- |
+| **Root directory** | `/`（未指定で可） |
+| **Build command** | `npm run build` |
+| **Build output directory** | `out` |
+| **Node.js version** | `22`（または `20` 以上） |
+
+---
+
+## 技術スタック
+
+- **Framework**: Next.js (Static Export) / React / TypeScript
+- **Styling**: Tailwind CSS
+- **Markdown / Math**: `unified`, `remark-parse`, `remark-gfm`, `remark-math`, `remark-rehype`, `rehype-katex`, `katex`
+- **YAML / Storage / Archive**: `js-yaml`, `idb` (IndexedDB), `jszip`
+- **Container / Hosting**: Docker (`nginx:alpine`) / Cloudflare Pages
+
+---
+
+## Support
+
+導（Shirube）のすべての機能は Web 版・ローカル版ともに無料で公開しています。  
+日々の学習や研究開発の役に立ちましたら、[OFUSE（ootoro29）](https://ofuse.me/ootoro29) から活動を応援いただけると励みになります。

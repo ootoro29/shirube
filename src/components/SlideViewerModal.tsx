@@ -1,0 +1,295 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Folder,
+  X,
+} from 'lucide-react';
+import type { DeckItem, NodeItem } from '@/types/shirube';
+import { renderFormulaToHtml, renderInlineMathText } from '@/lib/markdown';
+import { countClaimChildren, resolveDeckTrail } from '@/lib/tree';
+import CodeBlockView from './CodeBlockView';
+import MarkdownPreview from './MarkdownPreview';
+
+interface SlideViewerModalProps {
+  rootDeck: DeckItem;
+  macros: Record<string, string>;
+  onClose: () => void;
+}
+
+export default function SlideViewerModal({
+  rootDeck,
+  macros,
+  onClose,
+}: SlideViewerModalProps) {
+  const [deckPath, setDeckPath] = useState<string[]>([rootDeck.id]);
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [hoveredClaimId, setHoveredClaimId] = useState<string | null>(null);
+  const [pinnedClaimId, setPinnedClaimId] = useState<string | null>(null);
+  const [activeNode, setActiveNode] = useState<{
+    topicSentence: string;
+    node: NodeItem;
+  } | null>(null);
+
+  const trail = useMemo(
+    () => resolveDeckTrail(rootDeck, deckPath),
+    [rootDeck, deckPath]
+  );
+  const currentDeck = trail[trail.length - 1];
+  const sections = currentDeck.sections;
+  const safeIndex = Math.min(slideIndex, Math.max(0, sections.length - 1));
+  const currentSection = sections[safeIndex];
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        setSlideIndex((i) => Math.min(sections.length - 1, i + 1));
+        setActiveNode(null);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        setSlideIndex((i) => Math.max(0, i - 1));
+        setActiveNode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sections.length, onClose]);
+
+  if (!currentSection) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#1F1E1C] text-[#1B1A18]">
+      {/* Top Bar */}
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#34322E] bg-[#181715] px-5 text-[#E8E4DC]">
+        <div className="flex min-w-0 items-center gap-2">
+          {trail.map((d, idx) => (
+            <React.Fragment key={d.id}>
+              {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[#6E6A63]" />}
+              <button
+                type="button"
+                onClick={() => {
+                  setDeckPath(trail.slice(0, idx + 1).map((t) => t.id));
+                  setSlideIndex(0);
+                  setActiveNode(null);
+                }}
+                className={`font-editorial truncate text-sm cursor-pointer ${
+                  idx === trail.length - 1
+                    ? 'text-white'
+                    : 'text-[#9E9990] hover:text-white'
+                }`}
+              >
+                {d.title}
+              </button>
+            </React.Fragment>
+          ))}
+          <span className="ml-2 font-mono text-xs text-[#9E9990]">
+            {String(safeIndex + 1).padStart(2, '0')} /{' '}
+            {String(sections.length).padStart(2, '0')}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex items-center gap-1 text-xs text-[#D5D0C7] hover:text-white cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+          閉じる
+        </button>
+      </div>
+
+      {/* Main Split Canvas (horizontal on wide, vertical on half-screen) */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        {/* Slide Sheet */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 sm:p-6 md:p-10">
+          <div className="flex h-full max-h-[680px] w-full max-w-4xl flex-col overflow-y-auto bg-[#FAF9F6] px-5 py-6 shadow-2xl sm:px-10 sm:py-10 md:px-14 md:py-12">
+            <p className="font-mono text-xs text-[#8F8A80]">
+              {String(safeIndex + 1).padStart(2, '0')}
+            </p>
+            <h1 className="font-editorial mt-2 border-b border-[#CFC9BC] pb-4 text-xl font-semibold leading-snug text-[#1B1A18] sm:pb-5 sm:text-2xl md:text-3xl">
+              {currentSection.heading || '無題のセクション'}
+            </h1>
+
+            <div className="mt-6 space-y-5 sm:mt-8 sm:space-y-6">
+              {currentSection.claims.map((claim) => {
+                const counts = countClaimChildren(claim);
+                const isRevealed =
+                  hoveredClaimId === claim.id || pinnedClaimId === claim.id;
+                const sentenceHtml = renderInlineMathText(
+                  claim.topicSentence,
+                  macros
+                );
+                const formulaHtml = renderFormulaToHtml(claim.keyFormula, macros);
+
+                return (
+                  <div
+                    key={claim.id}
+                    onMouseEnter={() => setHoveredClaimId(claim.id)}
+                    onMouseLeave={() => setHoveredClaimId(null)}
+                    onClick={() => {
+                      if (counts.total > 0) {
+                        setPinnedClaimId((curr) =>
+                          curr === claim.id ? null : claim.id
+                        );
+                      }
+                    }}
+                    className={`border-l-2 py-2.5 pl-4 pr-3 transition sm:pl-5 sm:pr-4 ${
+                      counts.total > 0 ? 'cursor-pointer' : ''
+                    } ${
+                      isRevealed && counts.total > 0
+                        ? 'border-[#2B4C7E] bg-white'
+                        : 'border-[#CFC9BC]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div
+                        className="font-editorial text-base leading-relaxed text-[#1B1A18] sm:text-lg md:text-xl"
+                        dangerouslySetInnerHTML={{
+                          __html: sentenceHtml || '（未入力の主張）',
+                        }}
+                      />
+                      {counts.total > 0 && (
+                        <span className="mt-1 shrink-0 font-mono text-[11px] text-[#8F8A80]">
+                          {counts.decks > 0 && `Deck ${counts.decks}`}
+                          {counts.decks > 0 && counts.nodes > 0 && ' · '}
+                          {counts.nodes > 0 && `Node ${counts.nodes}`}
+                        </span>
+                      )}
+                    </div>
+
+                    {formulaHtml && (
+                      <div
+                        className="shirube-formula mt-3 text-[#2C2A27]"
+                        dangerouslySetInnerHTML={{ __html: formulaHtml }}
+                      />
+                    )}
+
+                    {claim.keyCode && claim.keyCode.code.trim() && (
+                      <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                        <CodeBlockView snippet={claim.keyCode} />
+                      </div>
+                    )}
+
+                    {/* Children are hidden by default and revealed on hover/click */}
+                    {isRevealed && claim.children.length > 0 && (
+                      <div
+                        className="mt-3 flex flex-wrap gap-2 border-t border-[#ECE8DF] pt-2.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {claim.children.map((child) => (
+                          <button
+                            key={child.id}
+                            type="button"
+                            onClick={() => {
+                              if (child.kind === 'node') {
+                                setActiveNode({
+                                  topicSentence: claim.topicSentence,
+                                  node: child,
+                                });
+                              } else {
+                                setDeckPath([...trail.map((t) => t.id), child.id]);
+                                setSlideIndex(0);
+                                setActiveNode(null);
+                                setPinnedClaimId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1 text-xs text-[#1B1A18] transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] cursor-pointer"
+                          >
+                            {child.kind === 'deck' ? (
+                              <Folder className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                            ) : (
+                              <FileText className="h-3.5 w-3.5 text-[#6E6A63]" />
+                            )}
+                            <span>{child.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Slide Navigation */}
+          <div className="mt-3 flex items-center gap-6 text-[#D5D0C7] sm:mt-5">
+            <button
+              type="button"
+              disabled={safeIndex === 0}
+              onClick={() => {
+                setSlideIndex((i) => Math.max(0, i - 1));
+                setActiveNode(null);
+                setPinnedClaimId(null);
+              }}
+              className="inline-flex items-center gap-1 text-xs transition hover:text-white disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              前へ
+            </button>
+
+            <span className="font-mono text-xs text-[#9E9990]">
+              {safeIndex + 1} / {sections.length}
+            </span>
+
+            <button
+              type="button"
+              disabled={safeIndex >= sections.length - 1}
+              onClick={() => {
+                setSlideIndex((i) => Math.min(sections.length - 1, i + 1));
+                setActiveNode(null);
+                setPinnedClaimId(null);
+              }}
+              className="inline-flex items-center gap-1 text-xs transition hover:text-white disabled:opacity-30 cursor-pointer"
+            >
+              次へ
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Opened Node Panel (bottom half on half-screen, right split on wide) */}
+        {activeNode && (
+          <aside className="flex h-[48%] w-full shrink-0 flex-col border-t border-[#34322E] bg-white lg:h-full lg:w-[44%] lg:max-w-[640px] lg:min-w-[360px] lg:border-l lg:border-t-0">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E6E2D8] bg-[#FAF9F6] px-5 py-3.5 sm:px-6 sm:py-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-[#8F8A80]">
+                  Node
+                </p>
+                <h2 className="font-editorial mt-1 text-sm font-semibold text-[#1B1A18] sm:text-base">
+                  {activeNode.node.title}
+                </h2>
+                <p
+                  className="mt-1 truncate text-xs text-[#6E6A63]"
+                  dangerouslySetInnerHTML={{
+                    __html: `↳ ${renderInlineMathText(activeNode.topicSentence, macros)}`,
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveNode(null)}
+                className="p-1 text-[#8F8A80] hover:text-[#1B1A18] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
+              {activeNode.node.content.trim() ? (
+                <MarkdownPreview
+                  markdown={activeNode.node.content}
+                  macros={macros}
+                />
+              ) : (
+                <p className="text-xs text-[#8F8A80]">まだ内容が記述されていません。</p>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

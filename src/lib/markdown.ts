@@ -1,0 +1,150 @@
+import katex from 'katex';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import remarkRehype from 'remark-rehype';
+import rehypeKatex from 'rehype-katex';
+import rehypeStringify from 'rehype-stringify';
+
+/**
+ * Normalizes display math blocks (`$$...$$`) so that `remark-math` does not treat
+ * trailing tokens on an opening `$$` line (such as `$$\begin{aligned}`) as a code-fence info string.
+ */
+function normalizeDisplayMathBlocks(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const out: string[] = [];
+  let inCode = false;
+  let inDisplayMath = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      inCode = !inCode;
+      out.push(line);
+      continue;
+    }
+    if (inCode) {
+      out.push(line);
+      continue;
+    }
+
+    if (!inDisplayMath) {
+      if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+        const inner = trimmed.slice(2, -2).trim();
+        out.push('$$', inner, '$$');
+        continue;
+      }
+      if (trimmed.startsWith('$$') && trimmed.length > 2) {
+        inDisplayMath = true;
+        out.push('$$', trimmed.slice(2));
+        continue;
+      }
+      if (trimmed === '$$') {
+        inDisplayMath = true;
+        out.push('$$');
+        continue;
+      }
+      out.push(line);
+    } else {
+      if (trimmed.endsWith('$$') && trimmed.length > 2) {
+        inDisplayMath = false;
+        out.push(trimmed.slice(0, -2), '$$');
+        continue;
+      }
+      if (trimmed === '$$') {
+        inDisplayMath = false;
+        out.push('$$');
+        continue;
+      }
+      out.push(line);
+    }
+  }
+
+  return out.join('\n');
+}
+
+/**
+ * Renders Markdown with GFM + KaTeX (aligned environments & custom macros).
+ */
+export function renderMarkdownToHtml(
+  markdown: string,
+  macros: Record<string, string>
+): string {
+  const safeMacros: Record<string, string> = { ...macros };
+  const normalized = normalizeDisplayMathBlocks(markdown);
+
+  try {
+    const file = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .use(remarkMath)
+      .use(remarkRehype, { allowDangerousHtml: false })
+      .use(rehypeKatex, {
+        macros: safeMacros,
+        throwOnError: false,
+        strict: false,
+        trust: false,
+      })
+      .use(rehypeStringify)
+      .processSync(normalized);
+
+    return String(file);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `<pre class="text-red-700 text-xs p-3 bg-red-50 rounded">Render error: ${message.replace(/</g, '&lt;')}</pre>`;
+  }
+}
+
+/**
+ * Renders a single inline text string that may contain inline `$...$` KaTeX math
+ * (e.g., topic sentences and section headings).
+ */
+export function renderInlineMathText(
+  text: string,
+  macros: Record<string, string>
+): string {
+  if (!text) return '';
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  return escaped.replace(/\$([^$\n]+?)\$/g, (_, expr: string) => {
+    const unescapedExpr = expr
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>');
+    try {
+      return katex.renderToString(unescapedExpr, {
+        displayMode: false,
+        macros: { ...macros },
+        throwOnError: false,
+        strict: false,
+      });
+    } catch {
+      return `$${expr}$`;
+    }
+  });
+}
+
+/**
+ * Renders a standalone display LaTeX formula (without surrounding $$).
+ */
+export function renderFormulaToHtml(
+  formula: string,
+  macros: Record<string, string>
+): string {
+  if (!formula.trim()) return '';
+  try {
+    return katex.renderToString(formula.trim(), {
+      displayMode: true,
+      macros: { ...macros },
+      throwOnError: false,
+      strict: false,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `<span class="text-xs text-red-700">${message.replace(/</g, '&lt;')}</span>`;
+  }
+}

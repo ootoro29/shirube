@@ -1,0 +1,371 @@
+'use client';
+
+import React, { useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Cloud,
+  Copy,
+  FolderOpen,
+  Plus,
+  Trash2,
+  Upload,
+  User,
+} from 'lucide-react';
+import type { ShirubeDocument } from '@/types/shirube';
+import { DEMO_CALCULUS_ID, DEMO_LINEAR_ALGEBRA_ID } from '@/lib/demo';
+import { formatBytes, type CloudAccountState } from '@/lib/cloudAccount';
+import type { ShirubeFeatureConfig } from '@/lib/features';
+import { computeTreeStats } from '@/lib/tree';
+import { SHIRUBE_APP_VERSION } from '@/lib/version';
+import AdBanner from './AdBanner';
+import ShirubeLogo from './ShirubeLogo';
+
+interface LauncherViewProps {
+  documents: ShirubeDocument[];
+  loading: boolean;
+  featureConfig: ShirubeFeatureConfig;
+  account: CloudAccountState;
+  usedBytes: number;
+  onOpenExternalSync: () => void;
+  onOpenPlanModal: () => void;
+  onOpenSupportModal: () => void;
+  onOpenDemo: (demoId: string) => void;
+  onCreateDocument: (title: string) => void;
+  onOpenDocument: (doc: ShirubeDocument) => void;
+  onDuplicateDocument: (doc: ShirubeDocument) => void;
+  onDeleteDocument: (id: string) => void;
+  onImportFile: (file: File) => Promise<void>;
+  onImportDirectory: (files: FileList) => Promise<void>;
+  onImportDataTransfer: (dataTransfer: DataTransfer) => Promise<void>;
+}
+
+function formatDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return new Intl.DateTimeFormat('ja-JP', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d);
+  } catch {
+    return iso;
+  }
+}
+
+export default function LauncherView({
+  documents,
+  loading,
+  featureConfig,
+  account,
+  usedBytes,
+  onOpenExternalSync,
+  onOpenPlanModal,
+  onOpenSupportModal,
+  onOpenDemo,
+  onCreateDocument,
+  onOpenDocument,
+  onDuplicateDocument,
+  onDeleteDocument,
+  onImportFile,
+  onImportDirectory,
+  onImportDataTransfer,
+}: LauncherViewProps) {
+  const [newTitle, setNewTitle] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const dirInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    onCreateDocument(newTitle.trim() || '無題の文書');
+    setNewTitle('');
+  };
+
+  const handleDirSelect = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setImportError(null);
+    try {
+      await onImportDirectory(files);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'ディレクトリの読み込みに失敗しました。'
+      );
+    } finally {
+      if (dirInputRef.current) dirInputRef.current.value = '';
+    }
+  };
+
+  const handleFileSelect = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setImportError(null);
+    try {
+      await onImportFile(files[0]);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'ファイルの読み込みに失敗しました。'
+      );
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    setImportError(null);
+    try {
+      await onImportDataTransfer(e.dataTransfer);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : '読み込みに失敗しました。'
+      );
+    }
+  };
+
+  return (
+    <div
+      className={`min-h-screen bg-[#F7F5F0] text-[#1B1A18] transition ${
+        dragging ? 'ring-2 ring-inset ring-[#2B4C7E]' : ''
+      }`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => void handleDrop(e)}
+    >
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-10 sm:py-12">
+        {/* Clean Minimal Masthead */}
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#CFC9BC] pb-6">
+          <h1 className="flex items-center">
+            <ShirubeLogo size="md" showWordmark />
+          </h1>
+
+          <div className="flex items-center gap-2">
+            <input
+              ref={dirInputRef}
+              type="file"
+              multiple
+              webkitdirectory=""
+              className="hidden"
+              onChange={(e) => void handleDirSelect(e.target.files)}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".zip,.md,.markdown,application/zip,text/markdown"
+              className="hidden"
+              onChange={(e) => void handleFileSelect(e.target.files)}
+            />
+            <button
+              type="button"
+              onClick={onOpenExternalSync}
+              className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
+            >
+              <Cloud className="h-3.5 w-3.5 text-[#2B4C7E]" />
+              外部連携
+            </button>
+            <button
+              type="button"
+              onClick={() => dirInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              ディレクトリ
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              ZIP / MD
+            </button>
+            {featureConfig.cloudFeaturesEnabled && (
+              <button
+                type="button"
+                onClick={onOpenPlanModal}
+                className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-[#FAF9F6] px-3 py-1.5 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
+              >
+                <User className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                {account.user ? account.user.name : 'ログイン'}
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Create New Document */}
+        <section className="border-b border-[#E6E2D8] py-6">
+          <form onSubmit={handleCreate} className="flex items-center gap-3">
+            <input
+              type="text"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="新しい文書のタイトルを入力..."
+              className="w-full border-b border-[#CFC9BC] bg-transparent px-1 py-2 text-sm text-[#1B1A18] placeholder:text-[#9E9990] focus:border-[#1B1A18] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="inline-flex shrink-0 items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs font-medium text-[#FAF9F6] transition hover:bg-[#33312D] cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新規作成
+            </button>
+          </form>
+
+          {importError && (
+            <p className="mt-3 text-xs text-[#9B2C2C]">{importError}</p>
+          )}
+        </section>
+
+        {/* Saved User Documents */}
+        <section className="py-8">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8F8A80]">
+              保存済みの文書
+            </h2>
+            <span className="text-[11px] text-[#8F8A80]">IndexedDB 自動保存</span>
+          </div>
+
+          {loading ? (
+            <p className="py-6 text-xs text-[#8F8A80]">読み込み中...</p>
+          ) : documents.length === 0 ? (
+            <p className="border-t border-[#E6E2D8] py-6 text-xs text-[#8F8A80]">
+              保存済みの文書はまだありません。ディレクトリや ZIP のドロップでも読み込めます。
+            </p>
+          ) : (
+            <ul className="divide-y divide-[#E6E2D8] border-t border-b border-[#E6E2D8]">
+              {documents.map((doc) => {
+                const stats = computeTreeStats(doc.root);
+                return (
+                  <li
+                    key={doc.id}
+                    className="group flex items-center justify-between gap-4 px-2 -mx-2 py-3.5 transition hover:bg-white/60"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenDocument(doc)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="font-editorial truncate text-base font-medium text-[#1B1A18] group-hover:text-[#2B4C7E]">
+                        {doc.root.title}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-4 text-[11px] text-[#8F8A80]">
+                        <span>Deck {stats.deckCount}</span>
+                        <span>Node {stats.nodeCount}</span>
+                        <span>更新: {formatDate(doc.updatedAt)}</span>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1 opacity-70 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => onDuplicateDocument(doc)}
+                        title="複製"
+                        className="p-1.5 text-[#6E6A63] hover:text-[#1B1A18] cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`「${doc.root.title}」を削除しますか？`)) {
+                            onDeleteDocument(doc.id);
+                          }
+                        }}
+                        title="削除"
+                        className="p-1.5 text-[#6E6A63] hover:text-[#9B2C2C] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Sample Documents */}
+        <section className="pt-2 pb-12">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8F8A80]">
+              サンプル文書
+            </h2>
+          </div>
+
+          <ul className="divide-y divide-[#E6E2D8] border-t border-b border-[#E6E2D8]">
+            {[
+              {
+                id: DEMO_LINEAR_ALGEBRA_ID,
+                title: '実対称行列の直交対角化定理',
+                desc: '線形代数',
+              },
+              {
+                id: DEMO_CALCULUS_ID,
+                title: 'テイラーの定理とマクローリン展開',
+                desc: '微分積分学',
+              },
+            ].map((sample) => (
+              <li key={sample.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenDemo(sample.id)}
+                  className="group flex w-full items-center justify-between gap-4 px-2 -mx-2 py-4 text-left transition hover:bg-white/70 cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-editorial text-base font-medium text-[#1B1A18] group-hover:text-[#2B4C7E]">
+                        {sample.title}
+                      </span>
+                      <span className="text-xs text-[#8F8A80]">{sample.desc}</span>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-[#8F8A80] transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#2B4C7E]" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* Optional Ad Slot (independent flag: adsEnabled && !adFree, default OFF) */}
+        {featureConfig.adsEnabled && !account.adFree && (
+          <AdBanner config={featureConfig} onOpenPlanModal={onOpenPlanModal} />
+        )}
+
+        {/* Quiet Version, Cloud & Independent Support Footer */}
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E2D8] pt-5 text-[11px] text-[#9E9990]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {featureConfig.cloudFeaturesEnabled && (
+              <>
+                <span className="font-mono">
+                  容量: {formatBytes(usedBytes)} / {formatBytes(account.storageQuotaBytes)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenPlanModal}
+                  className="underline underline-offset-2 transition hover:text-[#1B1A18] cursor-pointer"
+                >
+                  プラン・アカウント
+                </button>
+              </>
+            )}
+            {featureConfig.supportEnabled && (
+              <button
+                type="button"
+                onClick={onOpenSupportModal}
+                className="underline underline-offset-2 transition hover:text-[#1B1A18] cursor-pointer"
+              >
+                ootoro29 の活動を支援する
+              </button>
+            )}
+          </div>
+          <span className="font-mono">v{SHIRUBE_APP_VERSION}</span>
+        </footer>
+      </div>
+    </div>
+  );
+}

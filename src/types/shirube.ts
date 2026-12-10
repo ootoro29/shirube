@@ -1,0 +1,61 @@
+export type ProofStatus = 'draft' | 'verified';
+
+export interface CodeSnippet {
+  language: string;
+  code: string;
+}
+
+export interface NodeItem {
+  kind: 'node';
+  id: string;
+  title: string;
+  status: ProofStatus;
+  content: string; // Markdown + LaTeX + 長文コードブロック
+}
+
+export interface DeckItem {
+  kind: 'deck';
+  id: string;
+  title: string;
+  subtitle: string;
+  sections: DeckSection[];
+}
+
+export type TreeChild = DeckItem | NodeItem;
+
+export interface ClaimItem {
+  id: string;
+  /** 1文の主張（トピックセンテンス） */
+  topicSentence: string;
+  /** 骨格に添える任意の代表数式（LaTeX、$$不要） */
+  keyFormula: string;
+  /** 骨格に添える任意の短いコードブロック */
+  keyCode?: CodeSnippet;
+  /** このトピックセンテンスに紐づく子（0個以上の Deck または Node） */
+  children: TreeChild[];
+}
+
+export interface DeckSection {
+  id: string;
+  /** セクション／スライドの大主張（1文） */
+  heading: string;
+  /** このセクションに属するトピックセンテンス群 */
+  claims: ClaimItem[];
+}
+
+export interface ShirubeDocument {
+  id: string;
+  /** スキーマバージョン（将来のデータ移行用） */
+  schemaVersion?: number;
+  isDemo: boolean;
+  updatedAt: string;
+  macros: Record<string, string>;
+  /** ルートは必ず Deck */
+  root: DeckItem;
+}
+
+export interface TreeStats {
+  deckCount: number;
+  nodeCount: number;
+  maxDepth: number;
+}

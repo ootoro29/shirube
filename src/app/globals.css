@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  --paper-bg: #f7f5f0;
+  --paper-surface: #ffffff;
+  --paper-subtle: #fbfaf7;
+  --ink-primary: #1b1a18;
+  --ink-secondary: #5c5850;
+  --ink-muted: #8f8a80;
+  --rule-light: #e6e2d8;
+  --rule-strong: #cfc9bc;
+  --accent-indigo: #2b4c7e;
+  --accent-verified: #2c5e47;
+  --accent-draft: #8f6224;
+}
+
+body {
+  font-family:
+    'Hiragino Kaku Gothic ProN',
+    'Hiragino Sans',
+    'Yu Gothic UI',
+    'Inter',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  background-color: var(--paper-bg);
+  color: var(--ink-primary);
+}
+
+.font-editorial {
+  font-family:
+    'Hiragino Mincho ProN',
+    'Yu Mincho',
+    'Noto Serif JP',
+    'Georgia',
+    'Times New Roman',
+    serif;
+}
+
+/* Evidence / Proof Markdown & KaTeX typography */
+.shirube-prose {
+  color: var(--ink-primary);
+  font-size: 0.9375rem;
+  line-height: 1.85;
+  word-break: break-word;
+}
+
+.shirube-prose h1,
+.shirube-prose h2,
+.shirube-prose h3 {
+  font-family:
+    'Hiragino Mincho ProN',
+    'Yu Mincho',
+    'Noto Serif JP',
+    'Georgia',
+    serif;
+  color: var(--ink-primary);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.shirube-prose h1 {
+  font-size: 1.25rem;
+  margin-top: 1.4rem;
+  margin-bottom: 0.6rem;
+}
+
+.shirube-prose h2 {
+  font-size: 1.075rem;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--rule-light);
+}
+
+.shirube-prose h3 {
+  font-size: 0.95rem;
+  color: var(--ink-secondary);
+  margin-top: 1.1rem;
+  margin-bottom: 0.4rem;
+}
+
+.shirube-prose h1:first-child,
+.shirube-prose h2:first-child,
+.shirube-prose h3:first-child {
+  margin-top: 0;
+}
+
+.shirube-prose p {
+  margin-top: 0.55rem;
+  margin-bottom: 0.8rem;
+}
+
+.shirube-prose ul,
+.shirube-prose ol {
+  margin-top: 0.45rem;
+  margin-bottom: 0.8rem;
+  padding-left: 1.35rem;
+}
+
+.shirube-prose ul {
+  list-style-type: disc;
+}
+
+.shirube-prose ol {
+  list-style-type: decimal;
+}
+
+.shirube-prose li {
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.shirube-prose blockquote {
+  border-left: 2px solid var(--rule-strong);
+  padding: 0.35rem 0.9rem;
+  margin: 0.85rem 0;
+  color: var(--ink-secondary);
+  background-color: var(--paper-subtle);
+}
+
+.shirube-prose code:not(pre code) {
+  background-color: #f0ede6;
+  color: var(--ink-primary);
+  padding: 0.1rem 0.35rem;
+  border-radius: 2px;
+  font-size: 0.85em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.shirube-prose pre {
+  background-color: #24221f;
+  color: #edeae4;
+  padding: 0.85rem 1rem;
+  border-radius: 3px;
+  overflow-x: auto;
+  margin: 0.85rem 0;
+  font-size: 0.825rem;
+  line-height: 1.6;
+}
+
+.shirube-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.875rem;
+}
+
+.shirube-prose th,
+.shirube-prose td {
+  border-bottom: 1px solid var(--rule-light);
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+}
+
+.shirube-prose th {
+  border-bottom: 1px solid var(--rule-strong);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.shirube-prose a {
+  color: var(--accent-indigo);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* KaTeX display math scroll support */
+.shirube-prose .katex-display,
+.shirube-formula .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+  margin: 0.6rem 0;
+}
+
+.shirube-formula .katex-display {
+  margin: 0.25rem 0;
+}
