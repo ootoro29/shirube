@@ -254,7 +254,11 @@ export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, st
  */
 export async function buildDocumentZipBlob(
   doc: ShirubeDocument,
-  options?: { agentPromptContent?: string; format?: 'zip' | 'shirube' }
+  options?: {
+    agentPromptContent?: string;
+    extraFiles?: Record<string, string>;
+    format?: 'zip' | 'shirube';
+  }
 ): Promise<{
   blob: Blob;
   filename: string;
@@ -289,6 +293,11 @@ export async function buildDocumentZipBlob(
   if (options?.agentPromptContent) {
     target.file('AGENT_PROMPT.md', options.agentPromptContent);
   }
+  if (options?.extraFiles) {
+    for (const [relPath, content] of Object.entries(options.extraFiles)) {
+      target.file(relPath, content);
+    }
+  }
 
   const rawBlob = await zip.generateAsync({ type: 'blob' });
   const blob =
@@ -321,7 +330,7 @@ function triggerDownload(blob: Blob, filename: string): void {
  */
 export async function exportDocumentToFolderZip(
   doc: ShirubeDocument,
-  options?: { agentPromptContent?: string }
+  options?: { agentPromptContent?: string; extraFiles?: Record<string, string> }
 ): Promise<void> {
   const { blob, filename } = await buildDocumentZipBlob(doc, {
     ...options,

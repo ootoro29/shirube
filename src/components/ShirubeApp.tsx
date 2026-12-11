@@ -26,7 +26,12 @@ import {
   getFeatureConfig,
   type ShirubeFeatureConfig,
 } from '@/lib/features';
-import type { FsDirectoryHandleLike } from '@/lib/fsSync';
+import {
+  computeDirectoryFingerprint,
+  readDocumentFromDirectoryHandle,
+  writeDocumentToDirectoryHandle,
+  type FsDirectoryHandleLike,
+} from '@/lib/fsSync';
 import { loadDocumentFromGitHub, parseGitHubInput } from '@/lib/githubLoader';
 import {
   deleteDocument,
@@ -38,6 +43,7 @@ import { cloneDeckWithFreshIds } from '@/lib/tree';
 import { SHIRUBE_SCHEMA_VERSION } from '@/lib/version';
 import LauncherView from './LauncherView';
 import DocumentEditorView from './DocumentEditorView';
+import type { LiveSyncState } from './AgentBridgeModal';
 import ExternalSyncModal from './ExternalSyncModal';
 import SupportModal from './SupportModal';
 import SupportPlanModal from './SupportPlanModal';
@@ -77,9 +83,15 @@ export default function ShirubeApp() {
   const [activeDoc, setActiveDoc] = useState<ShirubeDocument | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
 
-  // Linked local folder handle (File System Access API) for direct in-place save
+  // Linked local folder handle (File System Access API) for bidirectional live sync
   const [linkedDirHandle, setLinkedDirHandle] =
     useState<FsDirectoryHandleLike | null>(null);
+  const [liveSync, setLiveSync] = useState<LiveSyncState>({
+    enabled: false,
+    lastSyncAt: null,
+    lastDirection: null,
+    error: null,
+  });
   const [showExternalSyncModal, setShowExternalSyncModal] = useState(false);
 
   // Feature flags & independent modals
@@ -92,6 +104,15 @@ export default function ShirubeApp() {
   const [remoteLoadBanner, setRemoteLoadBanner] = useState<string | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const linkedDirRef = useRef<FsDirectoryHandleLike | null>(null);
+  const liveSyncEnabledRef = useRef(false);
+  const activeDocRef = useRef<ShirubeDocument | null>(null);
+  const lastFingerprintRef = useRef<string | null>(null);
+  const isSyncingRef = useRef(false);
+
+  linkedDirRef.current = linkedDirHandle;
+  liveSyncEnabledRef.current = liveSync.enabled;
+  activeDocRef.current = activeDoc;
 
   const refreshDocuments = useCallback(async () => {
     try {
@@ -195,17 +216,180 @@ export default function ShirubeApp() {
     saveAccountState(next);
   }, []);
 
-  const schedulePersist = useCallback((doc: ShirubeDocument) => {
-    setSaveState('saving');
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = setTimeout(() => {
-      void saveDocument(doc).then(() => {
-        setSaveState('saved');
+  const pushDocToLinkedDir = useCallback(
+    async (doc: ShirubeDocument, dir: FsDirectoryHandleLike) => {
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
+      try {
+        await writeDocumentToDirectoryHandle(dir, doc);
+        lastFingerprintRef.current = await computeDirectoryFingerprint(dir);
+        setLiveSync((prev) => ({
+          ...prev,
+          lastSyncAt: new Date().toISOString(),
+          lastDirection: 'push',
+          error: null,
+        }));
+      } catch (err) {
+        setLiveSync((prev) => ({
+          ...prev,
+          error:
+            err instanceof Error
+              ? `フォルダ書き出し失敗: ${err.message}`
+              : 'フォルダへの自動書き出しに失敗しました。',
+        }));
+      } finally {
+        isSyncingRef.current = false;
+      }
+    },
+    []
+  );
+
+  const pullFromLinkedDir = useCallback(
+    async (dir: FsDirectoryHandleLike) => {
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
+      try {
+        const reloaded = await readDocumentFromDirectoryHandle(dir);
+        const currentId = activeDocRef.current?.id;
+        const merged: ShirubeDocument = currentId
+          ? { ...reloaded, id: currentId, isDemo: false }
+          : reloaded;
+        await saveDocument(merged);
+        lastFingerprintRef.current = await computeDirectoryFingerprint(dir);
+        setActiveDoc(merged);
+        setLiveSync((prev) => ({
+          ...prev,
+          lastSyncAt: new Date().toISOString(),
+          lastDirection: 'pull',
+          error: null,
+        }));
+        void refreshDocuments();
+      } catch (err) {
+        setLiveSync((prev) => ({
+          ...prev,
+          error:
+            err instanceof Error
+              ? `フォルダ再読込失敗: ${err.message}`
+              : 'フォルダからの自動再読込に失敗しました。',
+        }));
+      } finally {
+        isSyncingRef.current = false;
+      }
+    },
+    [refreshDocuments]
+  );
+
+  // Auto-watch linked local directory for external edits by coding agents
+  useEffect(() => {
+    if (!linkedDirHandle || !liveSync.enabled || !activeDoc) return;
+
+    let cancelled = false;
+    const initFingerprint = async () => {
+      if (lastFingerprintRef.current === null) {
+        try {
+          lastFingerprintRef.current = await computeDirectoryFingerprint(linkedDirHandle);
+        } catch {
+          // ignore initial permission errors
+        }
+      }
+    };
+    void initFingerprint();
+
+    const timer = setInterval(() => {
+      if (cancelled || isSyncingRef.current) return;
+      void computeDirectoryFingerprint(linkedDirHandle)
+        .then((fp) => {
+          if (cancelled || isSyncingRef.current) return;
+          if (lastFingerprintRef.current !== null && fp !== lastFingerprintRef.current) {
+            void pullFromLinkedDir(linkedDirHandle);
+          } else if (lastFingerprintRef.current === null) {
+            lastFingerprintRef.current = fp;
+          }
+        })
+        .catch(() => {
+          // ignore transient read errors while agent is writing files
+        });
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [linkedDirHandle, liveSync.enabled, activeDoc?.id, pullFromLinkedDir]);
+
+  const schedulePersist = useCallback(
+    (doc: ShirubeDocument) => {
+      setSaveState('saving');
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = setTimeout(() => {
+        void saveDocument(doc).then(async () => {
+          setSaveState('saved');
+          const dir = linkedDirRef.current;
+          if (dir && liveSyncEnabledRef.current) {
+            await pushDocToLinkedDir(doc, dir);
+          }
+        });
+      }, 350);
+    },
+    [pushDocToLinkedDir]
+  );
+
+  const handleLinkDirectory = useCallback(
+    async (
+      dir: FsDirectoryHandleLike,
+      options?: { enableLiveSync?: boolean; loadedDoc?: ShirubeDocument }
+    ) => {
+      setLinkedDirHandle(dir);
+      if (options?.loadedDoc) {
+        const currentId = activeDocRef.current?.id;
+        const merged: ShirubeDocument = currentId
+          ? { ...options.loadedDoc, id: currentId, isDemo: false }
+          : options.loadedDoc;
+        await saveDocument(merged);
+        setActiveDoc(merged);
+        void refreshDocuments();
+      }
+      try {
+        lastFingerprintRef.current = await computeDirectoryFingerprint(dir);
+      } catch {
+        lastFingerprintRef.current = null;
+      }
+      setLiveSync({
+        enabled: options?.enableLiveSync ?? true,
+        lastSyncAt: new Date().toISOString(),
+        lastDirection: options?.loadedDoc ? 'pull' : 'push',
+        error: null,
       });
-    }, 350);
+    },
+    [refreshDocuments]
+  );
+
+  const handleUnlinkDirectory = useCallback(() => {
+    setLinkedDirHandle(null);
+    lastFingerprintRef.current = null;
+    setLiveSync({
+      enabled: false,
+      lastSyncAt: null,
+      lastDirection: null,
+      error: null,
+    });
   }, []);
+
+  const handleToggleLiveSync = useCallback((enabled: boolean) => {
+    setLiveSync((prev) => ({ ...prev, enabled, error: null }));
+  }, []);
+
+  const handlePushNow = useCallback(async () => {
+    if (!linkedDirRef.current || !activeDocRef.current) return;
+    await pushDocToLinkedDir(activeDocRef.current, linkedDirRef.current);
+  }, [pushDocToLinkedDir]);
+
+  const handlePullNow = useCallback(async () => {
+    if (!linkedDirRef.current) return;
+    await pullFromLinkedDir(linkedDirRef.current);
+  }, [pullFromLinkedDir]);
 
   const handleOpenDemo = async (demoId: string) => {
     const freshCopy = createSampleCopy(demoId);
@@ -339,12 +523,18 @@ export default function ShirubeApp() {
           featureConfig={featureConfig}
           account={account}
           linkedDirHandle={linkedDirHandle}
+          liveSync={liveSync}
+          onLinkDirectory={handleLinkDirectory}
+          onUnlinkDirectory={handleUnlinkDirectory}
+          onToggleLiveSync={handleToggleLiveSync}
+          onPushNow={handlePushNow}
+          onPullNow={handlePullNow}
           onOpenExternalSync={() => setShowExternalSyncModal(true)}
           onOpenPlanModal={() => setShowPlanModal(true)}
           onChangeDocument={handleChangeDocument}
           onExtractSubDeck={handleExtractSubDeck}
           onOpenDocument={(doc) => {
-            setLinkedDirHandle(null);
+            handleUnlinkDirectory();
             setActiveDoc(doc);
           }}
           onGoHome={() => void handleGoHome()}

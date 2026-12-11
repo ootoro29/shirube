@@ -59,7 +59,7 @@ import {
   resolveDeckTrail,
   updateDeckById,
 } from '@/lib/tree';
-import AgentBridgeModal from './AgentBridgeModal';
+import AgentBridgeModal, { type LiveSyncState } from './AgentBridgeModal';
 import AttachDeckModal from './AttachDeckModal';
 import CodeBlockView from './CodeBlockView';
 import EditorSettingsModal from './EditorSettingsModal';
@@ -96,6 +96,15 @@ interface DocumentEditorViewProps {
   featureConfig: ShirubeFeatureConfig;
   account: CloudAccountState;
   linkedDirHandle: FsDirectoryHandleLike | null;
+  liveSync: LiveSyncState;
+  onLinkDirectory: (
+    dirHandle: FsDirectoryHandleLike,
+    options?: { enableLiveSync?: boolean; loadedDoc?: ShirubeDocument }
+  ) => Promise<void>;
+  onUnlinkDirectory: () => void;
+  onToggleLiveSync: (enabled: boolean) => void;
+  onPushNow: () => Promise<void>;
+  onPullNow: () => Promise<void>;
   onOpenExternalSync: () => void;
   onOpenPlanModal: () => void;
   onChangeDocument: (updater: (prev: ShirubeDocument) => ShirubeDocument) => void;
@@ -722,6 +731,12 @@ export default function DocumentEditorView({
   featureConfig,
   account,
   linkedDirHandle,
+  liveSync,
+  onLinkDirectory,
+  onUnlinkDirectory,
+  onToggleLiveSync,
+  onPushNow,
+  onPullNow,
   onOpenExternalSync,
   onOpenPlanModal,
   onChangeDocument,
@@ -757,6 +772,24 @@ export default function DocumentEditorView({
   const [splitPercent, setSplitPercent] = useState(54);
   const [zoomPercent, setZoomPercent] = useState(100);
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const lastPullNotifiedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      liveSync.lastDirection === 'pull' &&
+      liveSync.lastSyncAt &&
+      liveSync.lastSyncAt !== lastPullNotifiedRef.current
+    ) {
+      lastPullNotifiedRef.current = liveSync.lastSyncAt;
+      setToast('エージェントの編集を自動反映しました');
+      const t = setTimeout(() => {
+        setToast((curr) =>
+          curr === 'エージェントの編集を自動反映しました' ? null : curr
+        );
+      }, 2800);
+      return () => clearTimeout(t);
+    }
+  }, [liveSync.lastDirection, liveSync.lastSyncAt]);
 
   useEffect(() => {
     setEditorSettings(loadEditorSettings());
@@ -1355,11 +1388,21 @@ export default function DocumentEditorView({
           <button
             type="button"
             onClick={() => setShowAgentModal(true)}
-            title="コーディングエージェント連携（プロンプト生成・AGENT_PROMPT.md出力）"
-            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#2B4C7E] cursor-pointer"
+            title={
+              linkedDirHandle && liveSync.enabled
+                ? `コーディングエージェント自動同期中: ${linkedDirHandle.name}`
+                : 'コーディングエージェント連携（双方向ライブ同期・AGENTS.md/CLAUDE.md配置・CLI）'
+            }
+            className={`inline-flex items-center gap-1 transition cursor-pointer ${
+              linkedDirHandle && liveSync.enabled
+                ? 'font-medium text-[#2B4C7E]'
+                : 'text-[#5C5850] hover:text-[#2B4C7E]'
+            }`}
           >
             <Bot className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">AI連携</span>
+            <span className="hidden md:inline">
+              {linkedDirHandle && liveSync.enabled ? 'AI同期中' : 'AI連携'}
+            </span>
           </button>
 
           <button
@@ -1751,6 +1794,13 @@ export default function DocumentEditorView({
       {showAgentModal && (
         <AgentBridgeModal
           document={document}
+          linkedDirHandle={linkedDirHandle}
+          liveSync={liveSync}
+          onLinkDirectory={onLinkDirectory}
+          onUnlinkDirectory={onUnlinkDirectory}
+          onToggleLiveSync={onToggleLiveSync}
+          onPushNow={onPushNow}
+          onPullNow={onPullNow}
           onClose={() => setShowAgentModal(false)}
         />
       )}

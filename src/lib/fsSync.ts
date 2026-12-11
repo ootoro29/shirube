@@ -58,6 +58,12 @@ export async function pickLocalDirectoryHandle(
   return picker({ mode });
 }
 
+const AGENT_INSTRUCTION_FILES = new Set([
+  'AGENTS.md',
+  'CLAUDE.md',
+  'AGENT_PROMPT.md',
+]);
+
 async function readDirRecursive(
   dir: FsDirectoryHandleLike,
   prefix: string,
@@ -65,6 +71,7 @@ async function readDirRecursive(
 ): Promise<void> {
   for await (const [name, handle] of dir.entries()) {
     if (name.startsWith('.') || name === 'node_modules') continue;
+    if (!prefix && AGENT_INSTRUCTION_FILES.has(name)) continue;
     const rel = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'directory') {
       await readDirRecursive(handle, rel, fileMap);
@@ -77,6 +84,94 @@ async function readDirRecursive(
       fileMap.set(rel, await file.text());
     }
   }
+}
+
+async function collectFingerprintsRecursive(
+  dir: FsDirectoryHandleLike,
+  prefix: string,
+  entries: string[]
+): Promise<void> {
+  for await (const [name, handle] of dir.entries()) {
+    if (name.startsWith('.') || name === 'node_modules') continue;
+    if (!prefix && AGENT_INSTRUCTION_FILES.has(name)) continue;
+    const rel = prefix ? `${prefix}/${name}` : name;
+    if (handle.kind === 'directory') {
+      await collectFingerprintsRecursive(handle, rel, entries);
+    } else if (
+      name.endsWith('.md') ||
+      name.endsWith('.markdown') ||
+      name.endsWith('.json')
+    ) {
+      const file = await handle.getFile();
+      entries.push(`${rel}:${file.lastModified}:${file.size}`);
+    }
+  }
+}
+
+/**
+ * Computes a lightweight deterministic fingerprint of all Shirube document files
+ * in a local directory (ignoring dotfiles, node_modules, and agent instruction files).
+ */
+export async function computeDirectoryFingerprint(
+  dirHandle: FsDirectoryHandleLike
+): Promise<string> {
+  const entries: string[] = [];
+  await collectFingerprintsRecursive(dirHandle, '', entries);
+  entries.sort();
+  return entries.join('|');
+}
+
+/**
+ * Writes an arbitrary UTF-8 text file (creating intermediate directories as needed)
+ * inside the given local directory handle.
+ */
+export async function writeTextFileToDirectoryHandle(
+  dirHandle: FsDirectoryHandleLike,
+  relPath: string,
+  content: string
+): Promise<void> {
+  const segments = relPath.split('/').filter(Boolean);
+  const fileName = segments.pop();
+  if (!fileName) return;
+
+  let targetDir = dirHandle;
+  for (const seg of segments) {
+    targetDir = await targetDir.getDirectoryHandle(seg, { create: true });
+  }
+
+  const fileHandle = await targetDir.getFileHandle(fileName, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(content);
+  await writable.close();
+}
+
+/**
+ * Checks whether specific relative paths exist inside a local directory handle.
+ */
+export async function checkFilesExistInDirectoryHandle(
+  dirHandle: FsDirectoryHandleLike,
+  relPaths: string[]
+): Promise<Record<string, boolean>> {
+  const result: Record<string, boolean> = {};
+  for (const relPath of relPaths) {
+    const segments = relPath.split('/').filter(Boolean);
+    const fileName = segments.pop();
+    if (!fileName) {
+      result[relPath] = false;
+      continue;
+    }
+    try {
+      let targetDir = dirHandle;
+      for (const seg of segments) {
+        targetDir = await targetDir.getDirectoryHandle(seg, { create: false });
+      }
+      await targetDir.getFileHandle(fileName, { create: false });
+      result[relPath] = true;
+    } catch {
+      result[relPath] = false;
+    }
+  }
+  return result;
 }
 
 /**
