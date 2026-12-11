@@ -120,7 +120,7 @@ OS に依存しない共通ランチャー [`scripts/shirube.mjs`](./scripts/shi
 
 ### バージョン記法とバージョンアップ
 
-- **アプリ本体**: Semantic Versioning（`MAJOR.MINOR.PATCH`、例: `v1.0.0`）を `package.json` で管理し、ランチャー下部および `./shirube.sh version` で確認できます。
+- **アプリ本体**: Semantic Versioning（`MAJOR.MINOR.PATCH`、現在は試用版 `v0.x.y` 系列）を `package.json` で管理し、ランチャー下部および `./shirube.sh version` で確認できます。
 - **データスキーマ**: `shirube_schema: 1` と `shirube_version` をルート `deck.md` の Frontmatter および IndexedDB に記録し、将来のバージョンアップ時も自動マイグレーション（`src/lib/migrations.ts`）により過去の文書資産を安全に引き継ぎます。
 - **アップデート**: `./shirube.sh update`（Windows は `shirube.bat update`）を実行すると、未コミットの変更がないか検証したうえで `git pull --ff-only` と依存パッケージの同期を自動で行います。
 
