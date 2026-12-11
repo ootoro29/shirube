@@ -44,6 +44,7 @@ interface EvidencePanelProps {
   expanded: boolean;
   onToggleExpand: () => void;
   onUpdateNode: (patch: Partial<NodeItem>) => void;
+  onPromoteFormulaToClaim?: (formula: string) => void;
   onDeleteNode: () => void;
   onClose: () => void;
 }
@@ -73,6 +74,7 @@ export default function EvidencePanel({
   expanded,
   onToggleExpand,
   onUpdateNode,
+  onPromoteFormulaToClaim,
   onDeleteNode,
   onClose,
 }: EvidencePanelProps) {
@@ -149,6 +151,40 @@ export default function EvidencePanel({
   const handleInsertReference = () => {
     if (mode === 'read') setMode('write');
     insertAtCursor(`\n- [文献タイトル](https://) — 要点メモ\n`);
+  };
+
+  const handlePromoteFormula = () => {
+    if (!onPromoteFormulaToClaim) return;
+    const el = textareaRef.current;
+    let candidate = '';
+    if (el && el.selectionStart !== el.selectionEnd) {
+      candidate = node.content.slice(el.selectionStart, el.selectionEnd).trim();
+    }
+    if (!candidate) {
+      // Extract first display math block $$ ... $$ from the note
+      const displayMatch = node.content.match(/\$\$([\s\S]*?)\$\$/);
+      if (displayMatch) {
+        candidate = displayMatch[1].trim();
+      } else {
+        const inlineMatch = node.content.match(/\$([^$\n]+?)\$/);
+        if (inlineMatch) candidate = inlineMatch[1].trim();
+      }
+    }
+    // Strip outer $$ or $ delimiters if selected directly
+    candidate = candidate
+      .replace(/^\$\$\s*/, '')
+      .replace(/\s*\$\$$/, '')
+      .replace(/^\$\s*/, '')
+      .replace(/\s*\$$/, '')
+      .trim();
+
+    if (!candidate) {
+      window.alert(
+        'ノート内に数式（$$ ... $$ または $...$）が見つかりません。数式を選択するか記述してから押してください。'
+      );
+      return;
+    }
+    onPromoteFormulaToClaim(candidate);
   };
 
   const handleAddImageFiles = async (files: FileList | File[]) => {
@@ -345,6 +381,17 @@ export default function EvidencePanel({
               <Shapes className="h-3 w-3" />
               <span>図形作成</span>
             </button>
+            {onPromoteFormulaToClaim && (
+              <button
+                type="button"
+                onClick={handlePromoteFormula}
+                title="選択中の数式（未選択ならノート内の最初の数式）を親主張の代表数式へ反映"
+                className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 text-[#2C5E47] transition hover:border-[#2C5E47] cursor-pointer"
+              >
+                <Sigma className="h-3 w-3" />
+                <span>代表数式へ反映</span>
+              </button>
+            )}
           </div>
         )}
       </div>
