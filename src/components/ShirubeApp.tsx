@@ -88,6 +88,8 @@ export default function ShirubeApp() {
   const [documents, setDocuments] = useState<ShirubeDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeDoc, setActiveDoc] = useState<ShirubeDocument | null>(null);
+  const [initialEditorMode, setInitialEditorMode] = useState<'normal' | 'scratchpad'>('normal');
+  const [initialOpenCitations, setInitialOpenCitations] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
 
   // Linked local folder handle (File System Access API) for auto-save & bidirectional live sync
@@ -536,8 +538,14 @@ export default function ShirubeApp() {
     void saveDocument(freshCopy).then(() => refreshDocuments());
   };
 
-  const handleCreateDocument = async (title: string) => {
+  const handleCreateDocument = async (
+    title: string,
+    options?: { startMode?: 'normal' | 'scratchpad' | 'paper' }
+  ) => {
     const doc = createEmptyDocument(title);
+    const startMode = options?.startMode ?? 'normal';
+    setInitialEditorMode(startMode === 'normal' ? 'normal' : 'scratchpad');
+    setInitialOpenCitations(startMode === 'paper');
     setLinkedDirHandle(null);
     setActiveDoc(doc);
     setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
@@ -696,6 +704,8 @@ export default function ShirubeApp() {
           key={activeDoc.id}
           document={activeDoc}
           allDocuments={documents}
+          initialFocusMode={initialEditorMode}
+          initialOpenCitations={initialOpenCitations}
           saveState={saveState}
           featureConfig={featureConfig}
           account={account}
@@ -732,9 +742,17 @@ export default function ShirubeApp() {
           onOpenExternalSync={() => setShowExternalSyncModal(true)}
           onOpenPlanModal={() => setShowPlanModal(true)}
           onOpenSupportModal={() => setShowSupportModal(true)}
-          onOpenDemo={(id) => void handleOpenDemo(id)}
-          onCreateDocument={(title) => void handleCreateDocument(title)}
+          onOpenDemo={(id) => {
+            setInitialEditorMode('normal');
+            setInitialOpenCitations(false);
+            void handleOpenDemo(id);
+          }}
+          onCreateDocument={(title, options) =>
+            void handleCreateDocument(title, options)
+          }
           onOpenDocument={(doc) => {
+            setInitialEditorMode('normal');
+            setInitialOpenCitations(false);
             handleUnlinkDirectory();
             setActiveDoc(doc);
           }}

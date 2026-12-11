@@ -22,6 +22,7 @@ import {
   FolderPlus,
   GitBranch,
   GripVertical,
+  History,
   ImagePlus,
   Minus,
   MoreHorizontal,
@@ -33,8 +34,10 @@ import {
   Search,
   Shapes,
   Share2,
+  ShieldCheck,
   Sigma,
   SlidersHorizontal,
+  Sparkles,
   StickyNote,
   Trash2,
   Undo2,
@@ -87,6 +90,11 @@ import {
   updateDeckById,
 } from '@/lib/tree';
 import { buildPaperReadingNote } from '@/lib/citations';
+import {
+  buildStudyAssistPrompt,
+  convertMarkdownMemoToSections,
+  type StudyAssistAction,
+} from '@/lib/scratchpadStructurer';
 import AgentBridgeModal, { type LiveSyncState } from './AgentBridgeModal';
 import AgentChatPopup from './AgentChatPopup';
 import AttachDeckModal from './AttachDeckModal';
@@ -126,6 +134,8 @@ const SNIPPET_LANGUAGES = [
 interface DocumentEditorViewProps {
   document: ShirubeDocument;
   allDocuments: ShirubeDocument[];
+  initialFocusMode?: 'normal' | 'scratchpad';
+  initialOpenCitations?: boolean;
   saveState: 'saved' | 'saving';
   featureConfig: ShirubeFeatureConfig;
   account: CloudAccountState;
@@ -942,6 +952,8 @@ function ClaimRow({
 export default function DocumentEditorView({
   document,
   allDocuments,
+  initialFocusMode = 'normal',
+  initialOpenCitations = false,
   saveState,
   featureConfig,
   account,
@@ -972,7 +984,14 @@ export default function DocumentEditorView({
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showScratchpad, setShowScratchpad] = useState(false);
-  const [focusMode, setFocusMode] = useState<'normal' | 'note' | 'scratchpad'>('normal');
+  const [focusMode, setFocusMode] = useState<'normal' | 'note' | 'scratchpad'>(
+    initialFocusMode
+  );
+  const [showScratchpadAiMenu, setShowScratchpadAiMenu] = useState(false);
+  const [showNoteAiMenu, setShowNoteAiMenu] = useState(false);
+  const [showConversionHistory, setShowConversionHistory] = useState(false);
+  const [scratchpadHasSelection, setScratchpadHasSelection] = useState(false);
+  const conversionUndoSnapshotsRef = useRef<Record<string, ShirubeDocument>>({});
   const [showNoteSidebar, setShowNoteSidebar] = useState(true);
   const [noteSidebarQuery, setNoteSidebarQuery] = useState('');
   const [alwaysShowChildren, setAlwaysShowChildren] = useState(false);
@@ -981,7 +1000,7 @@ export default function DocumentEditorView({
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
-  const [showCitationsModal, setShowCitationsModal] = useState(false);
+  const [showCitationsModal, setShowCitationsModal] = useState(initialOpenCitations);
   const [highlightCiteKey, setHighlightCiteKey] = useState<string | null>(null);
   const [referencePdf, setReferencePdf] = useState<{
     title: string;
@@ -1753,11 +1772,167 @@ export default function DocumentEditorView({
     notify(`仮メモをノート「${newNode.title}」として保存しました`);
   };
 
+  const getScratchpadTargetRange = (): {
+    scope: 'selection' | 'full';
+    start: number;
+    end: number;
+    text: string;
+  } => {
+    const full = document.scratchpad ?? '';
+    const el = scratchpadTextareaRef.current;
+    if (el && el.selectionEnd > el.selectionStart) {
+      const slice = full.slice(el.selectionStart, el.selectionEnd);
+      if (slice.trim()) {
+        return {
+          scope: 'selection',
+          start: el.selectionStart,
+          end: el.selectionEnd,
+          text: slice,
+        };
+      }
+    }
+    return { scope: 'full', start: 0, end: full.length, text: full };
+  };
+
+  const syncScratchpadSelectionFlag = () => {
+    const el = scratchpadTextareaRef.current;
+    const hasSel = Boolean(
+      el &&
+        el.selectionEnd > el.selectionStart &&
+        (document.scratchpad ?? '').slice(el.selectionStart, el.selectionEnd).trim()
+    );
+    setScratchpadHasSelection(hasSel);
+  };
+
+  const handleMechanicalStructureScratchpad = () => {
+    const range = getScratchpadTargetRange();
+    if (!range.text.trim()) return;
+
+    const { sections: newSections, stats } = convertMarkdownMemoToSections(
+      range.text,
+      { defaultSectionHeading: currentDeck.title || 'メモからの構成' }
+    );
+    if (newSections.length === 0) {
+      notify('変換できる内容が見つかりませんでした');
+      return;
+    }
+
+    const recordId = makeId('conv');
+    const beforeSnapshot = structuredClone(document);
+    conversionUndoSnapshotsRef.current[recordId] = beforeSnapshot;
+    setUndoStack((prev) => [...prev.slice(-39), beforeSnapshot]);
+    setRedoStack([]);
+
+    const full = document.scratchpad ?? '';
+    const remainingScratchpad =
+      range.scope === 'selection'
+        ? `${full.slice(0, range.start).trimEnd()}\n\n${full.slice(range.end).trimStart()}`.trim()
+        : '';
+
+    const isSingleBlankSection =
+      currentDeck.sections.length === 1 &&
+      !currentDeck.sections[0].heading.trim() &&
+      currentDeck.sections[0].claims.length === 1 &&
+      !currentDeck.sections[0].claims[0].topicSentence.trim() &&
+      !currentDeck.sections[0].claims[0].keyFormula.trim() &&
+      currentDeck.sections[0].claims[0].children.length === 0;
+
+    const record = {
+      id: recordId,
+      timestamp: new Date().toISOString(),
+      mode: 'mechanical' as const,
+      scope: range.scope,
+      sourcePreview: range.text.trim().slice(0, 80),
+      addedSections: stats.sections,
+      addedClaims: stats.claims,
+      addedNotes: stats.notes,
+    };
+
+    onChangeDocument((prev) => ({
+      ...prev,
+      scratchpad: remainingScratchpad,
+      scratchpadHistory: [record, ...(prev.scratchpadHistory ?? [])].slice(0, 20),
+      updatedAt: new Date().toISOString(),
+      root: updateDeckById(prev.root, currentDeck.id, (d) => ({
+        ...d,
+        sections: isSingleBlankSection
+          ? newSections
+          : [...d.sections, ...newSections],
+      })),
+    }));
+    setScratchpadHasSelection(false);
+    notify(
+      `${range.scope === 'selection' ? '選択範囲' : 'メモ全文'}を構造化しました（+${stats.sections} セクション / ${stats.claims} 項目 / ${stats.notes} ノート）`
+    );
+  };
+
+  const handleRevertConversionRecord = (recordId: string) => {
+    const snap = conversionUndoSnapshotsRef.current[recordId];
+    if (!snap) {
+      notify('この変換履歴のスナップショットは現在セッション外のため復元できません');
+      return;
+    }
+    onChangeDocument(() => ({
+      ...snap,
+      scratchpadHistory: (document.scratchpadHistory ?? []).map((r) =>
+        r.id === recordId ? { ...r, reverted: true } : r
+      ),
+    }));
+    setShowConversionHistory(false);
+    notify('変換前の状態へ戻しました');
+  };
+
+  const triggerStudyAssist = (
+    action: StudyAssistAction,
+    surface: 'scratchpad' | 'note' | 'deck'
+  ) => {
+    setShowScratchpadAiMenu(false);
+    setShowNoteAiMenu(false);
+    setShowMoreMenu(false);
+
+    if (surface === 'scratchpad') {
+      const range = getScratchpadTargetRange();
+      const prompt = buildStudyAssistPrompt({
+        action,
+        targetLabel:
+          range.scope === 'selection'
+            ? 'メモ帳の選択範囲'
+            : 'メモ帳（scratchpad.md）',
+        targetFileHint: 'scratchpad.md',
+        excerpt: range.text,
+      });
+      setAgentInitialDraft(prompt);
+      setShowAgentChat(true);
+      return;
+    }
+
+    if (surface === 'note' && activeNodeContext) {
+      const prompt = buildStudyAssistPrompt({
+        action,
+        targetLabel: `現在のノート「${activeNodeContext.node.title}」`,
+        targetFileHint: `nodes/*.node.md（タイトル: ${activeNodeContext.node.title}）`,
+        excerpt: activeNodeContext.node.content.slice(0, 1500),
+      });
+      setAgentInitialDraft(prompt);
+      setShowAgentChat(true);
+      return;
+    }
+
+    const prompt = buildStudyAssistPrompt({
+      action,
+      targetLabel: `現在の構成「${currentDeck.title || '無題の構成'}」全体`,
+      targetFileHint: 'deck.md および紐づく nodes/*.node.md',
+    });
+    setAgentInitialDraft(prompt);
+    setShowAgentChat(true);
+  };
+
   const sendScratchpadToAgent = () => {
-    const raw = (document.scratchpad ?? '').trim();
-    if (!raw) return;
+    const range = getScratchpadTargetRange();
+    if (!range.text.trim()) return;
+    setShowScratchpadAiMenu(false);
     setAgentInitialDraft(
-      `以下の仮メモの内容を、現在の構成・ノートへ体系的に整理して反映してください:\n\n${raw}`
+      `以下のメモ（${range.scope === 'selection' ? '選択範囲' : '全文'}）の内容を、既存の構成を上書きせず追記する形で、現在の deck.md と nodes/*.node.md へ体系的に構造化してください:\n\n${range.text.trim()}`
     );
     setShowAgentChat(true);
   };
@@ -2413,6 +2588,14 @@ export default function DocumentEditorView({
 
                   <button
                     type="button"
+                    onClick={() => triggerStudyAssist('logic-check', 'deck')}
+                    className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#2C5E47]" />
+                    論理チェック（AI 差分修正）
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setShowMoreMenu(false);
                       setHighlightCiteKey(null);
@@ -2688,22 +2871,24 @@ export default function DocumentEditorView({
                 <span className="font-editorial font-medium text-[#1B1A18]">
                   メモ帳
                 </span>
-                <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
-                  思いついた式やメモを書き留めて、あとから構成やノートへ移せます
+                <span className="hidden text-[11px] text-[#8F8A80] md:inline">
+                  {scratchpadHasSelection
+                    ? '選択範囲だけを構成へ変換・AI 補助できます'
+                    : 'Markdown で雑に書いて、範囲選択または全文を機械的に構造化できます'}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={!document.scratchpad?.trim()}
-                  onClick={() => {
-                    promoteScratchpadToClaims();
-                    setFocusMode('normal');
-                  }}
-                  className="border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                  onClick={handleMechanicalStructureScratchpad}
+                  title="Markdown の見出し・数式・コード・本文を機械的に「構成＋ノート」へ追記変換します（選択範囲があればその範囲のみ）"
+                  className="inline-flex items-center gap-1 border border-[#1B1A18] bg-[#1B1A18] px-2.5 py-0.5 text-[11px] text-[#FAF9F6] transition hover:bg-[#33312D] disabled:opacity-40 cursor-pointer"
                 >
-                  項目として追加
+                  <GitBranch className="h-3 w-3" />
+                  {scratchpadHasSelection ? '選択範囲を構造化' : '構成へ変換'}
                 </button>
+
                 <button
                   type="button"
                   disabled={!document.scratchpad?.trim()}
@@ -2715,15 +2900,135 @@ export default function DocumentEditorView({
                 >
                   ノートに保存
                 </button>
-                <button
-                  type="button"
-                  disabled={!document.scratchpad?.trim()}
-                  onClick={sendScratchpadToAgent}
-                  className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2 py-0.5 text-[11px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
-                >
-                  <Bot className="h-3 w-3" />
-                  AIでまとめる
-                </button>
+
+                {/* AI Study Assist Dropdown */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={!document.scratchpad?.trim()}
+                    onClick={() => setShowScratchpadAiMenu((v) => !v)}
+                    className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2 py-0.5 text-[11px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    AI アシスト
+                    <ChevronDown className="h-3 w-3 opacity-80" />
+                  </button>
+                  {showScratchpadAiMenu && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-20"
+                        onClick={() => setShowScratchpadAiMenu(false)}
+                      />
+                      <div className="absolute right-0 z-30 mt-1 w-60 border border-[#CFC9BC] bg-white p-1 text-xs shadow-lg">
+                        <div className="border-b border-[#F0EDE6] px-2 py-1 text-[10px] text-[#8F8A80]">
+                          {scratchpadHasSelection
+                            ? '選択範囲に対して AI へ依頼'
+                            : 'メモ全体に対して AI へ依頼'}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => triggerStudyAssist('proof', 'scratchpad')}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          <Sigma className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                          数式・証明を補完
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerStudyAssist('code', 'scratchpad')}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          <FileText className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                          検証コードを書く
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerStudyAssist('diagram', 'scratchpad')}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          <Shapes className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                          図解（Mermaid/SVG）を作る
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerStudyAssist('logic-check', 'scratchpad')}
+                          className="flex w-full items-center gap-2 border-t border-[#F0EDE6] px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 text-[#2C5E47]" />
+                          論理チェック（誤り指摘＋差分修正）
+                        </button>
+                        <button
+                          type="button"
+                          onClick={sendScratchpadToAgent}
+                          className="flex w-full items-center gap-2 border-t border-[#F0EDE6] px-2 py-1.5 text-left font-medium text-[#2B4C7E] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          <Bot className="h-3.5 w-3.5" />
+                          AI でまとめて構造化
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Conversion History Popover */}
+                {(document.scratchpadHistory?.length ?? 0) > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowConversionHistory((v) => !v)}
+                      title="メモ → 構成・ノートへの変換履歴を確認・復元"
+                      className="inline-flex items-center gap-1 border border-[#E6E2D8] bg-[#FAF9F6] px-2 py-0.5 text-[11px] text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+                    >
+                      <History className="h-3 w-3" />
+                      履歴 ({document.scratchpadHistory?.length})
+                    </button>
+                    {showConversionHistory && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setShowConversionHistory(false)}
+                        />
+                        <div className="absolute right-0 z-30 mt-1 max-h-72 w-72 overflow-y-auto border border-[#CFC9BC] bg-white p-2 text-[11px] shadow-lg">
+                          <div className="mb-1.5 border-b border-[#F0EDE6] pb-1 font-semibold text-[#1B1A18]">
+                            メモ → 構造 変換履歴
+                          </div>
+                          <ul className="divide-y divide-[#F0EDE6]">
+                            {(document.scratchpadHistory ?? []).map((rec) => (
+                              <li key={rec.id} className="py-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-[10px] text-[#8F8A80]">
+                                    {rec.scope === 'selection' ? '選択範囲' : '全文'} · +{rec.addedSections}節/{rec.addedClaims}項/{rec.addedNotes}ノート
+                                  </span>
+                                  {!rec.reverted &&
+                                    conversionUndoSnapshotsRef.current[rec.id] && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleRevertConversionRecord(rec.id)
+                                        }
+                                        className="text-[10.5px] font-medium text-[#2B4C7E] hover:underline cursor-pointer"
+                                      >
+                                        元に戻す
+                                      </button>
+                                    )}
+                                  {rec.reverted && (
+                                    <span className="text-[10px] text-[#8F8A80]">
+                                      復元済
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 truncate text-[#5C5850]">
+                                  {rec.sourcePreview}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setFocusMode('normal')}
@@ -2735,7 +3040,12 @@ export default function DocumentEditorView({
             </div>
 
             <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#E6E2D8] overflow-hidden lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-              <div className="flex min-h-0 flex-col bg-white p-5">
+              <div
+                onSelect={syncScratchpadSelectionFlag}
+                onKeyUp={syncScratchpadSelectionFlag}
+                onMouseUp={syncScratchpadSelectionFlag}
+                className="flex min-h-0 flex-col bg-white p-5"
+              >
                 <SmartMarkdownTextarea
                   autoFocus
                   textareaRefExternal={scratchpadTextareaRef}
@@ -2792,6 +3102,61 @@ export default function DocumentEditorView({
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                {activeNodeContext && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowNoteAiMenu((v) => !v)}
+                      className="inline-flex items-center gap-1 border border-[#2B4C7E]/40 bg-white px-2 py-0.5 text-[11px] text-[#2B4C7E] transition hover:border-[#2B4C7E] cursor-pointer"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      AI アシスト
+                      <ChevronDown className="h-3 w-3 opacity-75" />
+                    </button>
+                    {showNoteAiMenu && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setShowNoteAiMenu(false)}
+                        />
+                        <div className="absolute right-0 z-30 mt-1 w-56 border border-[#CFC9BC] bg-white p-1 text-xs shadow-lg">
+                          <button
+                            type="button"
+                            onClick={() => triggerStudyAssist('proof', 'note')}
+                            className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                          >
+                            <Sigma className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                            数式・証明を補完
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => triggerStudyAssist('code', 'note')}
+                            className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                            検証コードを書く
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => triggerStudyAssist('diagram', 'note')}
+                            className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                          >
+                            <Shapes className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                            図解（Mermaid/SVG）を作る
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => triggerStudyAssist('logic-check', 'note')}
+                            className="flex w-full items-center gap-2 border-t border-[#F0EDE6] px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 text-[#2C5E47]" />
+                            論理チェック（誤り指摘＋差分修正）
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {

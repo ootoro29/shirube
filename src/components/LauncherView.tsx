@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  BookMarked,
   BookOpen,
   Cloud,
   Copy,
@@ -10,6 +11,7 @@ import {
   Pin,
   Plus,
   Search,
+  StickyNote,
   Trash2,
   Upload,
   User,
@@ -34,7 +36,10 @@ interface LauncherViewProps {
   onOpenPlanModal: () => void;
   onOpenSupportModal: () => void;
   onOpenDemo: (demoId: string) => void;
-  onCreateDocument: (title: string) => void;
+  onCreateDocument: (
+    title: string,
+    options?: { startMode?: 'normal' | 'scratchpad' | 'paper' }
+  ) => void;
   onOpenDocument: (doc: ShirubeDocument) => void;
   onTogglePinDocument: (doc: ShirubeDocument) => void;
   onDuplicateDocument: (doc: ShirubeDocument) => void;
@@ -250,6 +255,39 @@ export default function LauncherView({
               新規作成
             </button>
           </form>
+
+          {/* Low-friction Quick-Start Entries (Memo-first & Paper-first) */}
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                onCreateDocument(newTitle.trim() || '勉強メモ', {
+                  startMode: 'scratchpad',
+                });
+                setNewTitle('');
+              }}
+              className="inline-flex items-center gap-1.5 border border-[#2B4C7E]/40 bg-white px-3 py-1.5 text-[#2B4C7E] transition hover:border-[#2B4C7E] hover:bg-[#2B4C7E]/5 cursor-pointer"
+            >
+              <StickyNote className="h-3.5 w-3.5" />
+              メモ帳から気楽に始める
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCreateDocument(newTitle.trim() || '論文ノート', {
+                  startMode: 'paper',
+                });
+                setNewTitle('');
+              }}
+              className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              <BookMarked className="h-3.5 w-3.5 text-[#2C5E47]" />
+              論文 PDF / arXiv から始める
+            </button>
+            <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
+              まずは雑にメモして、あとから選択範囲だけ機械的に構造化できます
+            </span>
+          </div>
 
           {importError && (
             <p className="mt-3 text-xs text-[#9B2C2C]">{importError}</p>

@@ -857,7 +857,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
 
         const fullPrompt = [
           'あなたは 導（Shirube）エディタに統合されたコーディングエージェントです。',
-          'この作業ディレクトリの AGENTS.md / CLAUDE.md の仕様に従い、ファイル読み書きツールを使って deck.md, nodes/*.node.md, decks/*/deck.md, _macros.json を直接確認・編集してください（不要なシェルコマンドの実行は避けてください）。',
+          'この作業ディレクトリの AGENTS.md / CLAUDE.md の仕様に従い、ファイル読み書きツールを使って deck.md, nodes/*.node.md, decks/*/deck.md, scratchpad.md, _macros.json を直接確認・編集してください（不要なシェルコマンドの実行は避けてください）。',
           focusContext ? `\n[現在の編集コンテキスト]\n${focusContext}` : '',
           vaultPromptBlock,
           `\n[ユーザーからの指示]\n${message}`,
