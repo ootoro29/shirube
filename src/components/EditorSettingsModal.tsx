@@ -80,6 +80,7 @@ export default function EditorSettingsModal({
     { label: '全体 / ノート / メモ帳 を切替', keys: `${k({ alt: true, key: '1' })} / ${k({ alt: true, key: '2' })} / ${k({ alt: true, key: '3' })}` },
     { label: '元の構成・全体表示へ戻る', keys: k({ alt: true, key: '←' }) },
     { label: '前後のノートへ移動', keys: `${k({ alt: true, key: '↑' })} / ${k({ alt: true, key: '↓' })}` },
+    { label: '木構造マップを開く', keys: k({ alt: true, key: 'T' }) },
     { label: 'スライド表示を開く', keys: k({ alt: true, key: 'S' }) },
     { label: 'スライド内ページ移動 / 先頭・末尾', keys: '← / → · Home / End' },
     { label: 'スライドで元の構成へ戻る', keys: `${k({ alt: true, key: '←' })} / Backspace` },
