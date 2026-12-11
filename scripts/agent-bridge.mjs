@@ -208,6 +208,25 @@ function syncFilesToWorkspace(rootDir, files, rulesContent) {
   }
 }
 
+function countLineDiff(beforeText, afterText) {
+  const beforeLines = beforeText ? beforeText.split('\n') : [];
+  const afterLines = afterText ? afterText.split('\n') : [];
+  const beforeSet = new Map();
+  for (const l of beforeLines) beforeSet.set(l, (beforeSet.get(l) || 0) + 1);
+  let common = 0;
+  for (const l of afterLines) {
+    const c = beforeSet.get(l) || 0;
+    if (c > 0) {
+      common += 1;
+      beforeSet.set(l, c - 1);
+    }
+  }
+  return {
+    addedLines: Math.max(0, afterLines.length - common),
+    removedLines: Math.max(0, beforeLines.length - common),
+  };
+}
+
 function computeChangedPaths(beforeFiles, afterFiles) {
   const changed = [];
   const allKeys = new Set([...Object.keys(beforeFiles), ...Object.keys(afterFiles)]);
@@ -215,11 +234,31 @@ function computeChangedPaths(beforeFiles, afterFiles) {
     const a = beforeFiles[key];
     const b = afterFiles[key];
     if (a === undefined && b !== undefined) {
-      changed.push({ path: key, status: 'added' });
+      const lines = b.split('\n').length;
+      changed.push({
+        path: key,
+        status: 'added',
+        addedLines: lines,
+        removedLines: 0,
+        preview: b.slice(0, 600),
+      });
     } else if (a !== undefined && b === undefined) {
-      changed.push({ path: key, status: 'deleted' });
+      const lines = a.split('\n').length;
+      changed.push({
+        path: key,
+        status: 'deleted',
+        addedLines: 0,
+        removedLines: lines,
+      });
     } else if (a !== b) {
-      changed.push({ path: key, status: 'modified' });
+      const { addedLines, removedLines } = countLineDiff(a, b);
+      changed.push({
+        path: key,
+        status: 'modified',
+        addedLines,
+        removedLines,
+        preview: b.slice(0, 600),
+      });
     }
   }
   return changed;
@@ -236,16 +275,32 @@ function runCommandAsync(cmd, args, options) {
 
     let stdout = '';
     let stderr = '';
-    const timeoutMs = options.timeoutMs ?? 180_000;
+    let lineBuf = '';
+    const timeoutMs = options.timeoutMs ?? 240_000;
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
     }, timeoutMs);
 
     child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
+      const text = chunk.toString();
+      stdout += text;
+      if (typeof options.onStdoutLine === 'function') {
+        lineBuf += text;
+        const lines = lineBuf.split('\n');
+        lineBuf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.trim()) options.onStdoutLine(line);
+        }
+      }
     });
     child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
+      const text = chunk.toString();
+      stderr += text;
+      if (typeof options.onStderrLine === 'function') {
+        for (const line of text.split('\n')) {
+          if (line.trim()) options.onStderrLine(line.trim());
+        }
+      }
     });
 
     child.on('error', (err) => {
@@ -255,9 +310,81 @@ function runCommandAsync(cmd, args, options) {
 
     child.on('close', (code) => {
       clearTimeout(timer);
+      if (typeof options.onStdoutLine === 'function' && lineBuf.trim()) {
+        options.onStdoutLine(lineBuf);
+      }
       resolve({ code: code ?? 1, stdout, stderr });
     });
   });
+}
+
+function summarizeStreamEvent(evt) {
+  if (!evt || typeof evt !== 'object') return null;
+
+  // Antigravity (agy) stream-json events
+  if (evt.event === 'init') {
+    return [{ kind: 'status', text: 'Antigravity セッションを開始しました' }];
+  }
+  if (evt.event === 'step_update' && evt.step_update) {
+    const su = evt.step_update;
+    const stepType = su.step_type || '';
+    if (stepType && stepType !== 'user_input' && stepType !== 'agent_response') {
+      if (su.state === 'ACTIVE' || su.state === 'RUNNING') {
+        const label = su.tool_name || su.display_name || stepType;
+        return [{ kind: 'tool', text: `実行中: ${label}` }];
+      }
+      if (su.state === 'DONE') {
+        const label = su.tool_name || su.display_name || stepType;
+        return [{ kind: 'tool', text: `完了: ${label}` }];
+      }
+    }
+    return null;
+  }
+
+  // Claude stream-json assistant tool calls & text
+  if (evt.type === 'assistant' && evt.message && Array.isArray(evt.message.content)) {
+    const items = [];
+    for (const block of evt.message.content) {
+      if (block?.type === 'tool_use') {
+        const target =
+          block.input?.path ||
+          block.input?.file_path ||
+          block.input?.Path ||
+          block.input?.command ||
+          '';
+        const shortTarget = target
+          ? ` (${String(target).split('/').slice(-2).join('/')})`
+          : '';
+        items.push({ kind: 'tool', text: `ツール: ${block.name}${shortTarget}` });
+      } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        items.push({ kind: 'text', text: block.text.trim().slice(0, 160) });
+      }
+    }
+    return items.length > 0 ? items : null;
+  }
+
+  // Direct tool event shapes (agy stream-json variants)
+  if (evt.type === 'tool_use' || evt.type === 'tool_call' || evt.tool_name || evt.tool) {
+    const name = evt.tool_name || evt.name || evt.tool || 'tool';
+    const target = evt.path || evt.file_path || evt.input?.path || evt.input?.Path || '';
+    const shortTarget = target ? ` (${String(target).split('/').slice(-2).join('/')})` : '';
+    return [{ kind: 'tool', text: `ツール: ${name}${shortTarget}` }];
+  }
+
+  if (
+    (evt.type === 'message' || evt.type === 'text' || evt.type === 'delta') &&
+    typeof (evt.text || evt.content || evt.delta) === 'string'
+  ) {
+    const t = String(evt.text || evt.content || evt.delta).trim();
+    if (t) return [{ kind: 'text', text: t.slice(0, 160) }];
+  }
+
+  if (evt.type === 'system' && evt.subtype === 'init') {
+    const model = evt.model ? ` (${evt.model})` : '';
+    return [{ kind: 'status', text: `セッション開始${model}` }];
+  }
+
+  return null;
 }
 
 async function runAgentInWorkspace({
@@ -267,27 +394,101 @@ async function runAgentInWorkspace({
   workspaceDir,
   prompt,
   sessionId,
+  stream = false,
+  onProgress = null,
 }) {
   const cleanModel = typeof model === 'string' ? model.trim() : '';
+  const emit = (kind, text) => {
+    if (typeof onProgress === 'function' && text) {
+      onProgress({ time: new Date().toISOString(), kind, text });
+    }
+  };
 
   if (agent === 'agy') {
-    const args = ['-p', prompt, '--mode', 'auto', '--output-format', 'json'];
+    const outputFmt = stream ? 'stream-json' : 'json';
+    const args = ['-p', prompt, '--mode', 'auto', '--output-format', outputFmt];
     if (cleanModel) {
       args.push('--model', cleanModel);
     }
     if (sessionId) {
       args.push('--resume', sessionId);
     }
-    const res = await runCommandAsync('agy', args, { cwd: workspaceDir });
+
+    let lastResultObj = null;
+    let streamedTextParts = [];
+    let detectedSessionId = sessionId || null;
+    let detectedModel = cleanModel || null;
+
+    const res = await runCommandAsync('agy', args, {
+      cwd: workspaceDir,
+      onStdoutLine: stream
+        ? (line) => {
+            try {
+              const evt = JSON.parse(line);
+              if (evt.conversation_id || evt.session_id) {
+                detectedSessionId = evt.conversation_id || evt.session_id;
+              }
+              if (evt.result?.conversation_id) {
+                detectedSessionId = evt.result.conversation_id;
+              }
+              if (evt.model || evt.result?.model) {
+                detectedModel = evt.result?.model || evt.model;
+              }
+              if (evt.event === 'result' && evt.result) {
+                lastResultObj = evt.result;
+              } else if (
+                evt.type === 'result' ||
+                typeof evt.response === 'string' ||
+                evt.status === 'SUCCESS'
+              ) {
+                lastResultObj = evt;
+              }
+              if (
+                evt.event === 'step_update' &&
+                evt.step_update?.step_type === 'agent_response' &&
+                typeof evt.step_update?.text_delta === 'string'
+              ) {
+                streamedTextParts.push(evt.step_update.text_delta);
+              }
+              const summaries = summarizeStreamEvent(evt);
+              if (summaries) {
+                for (const s of summaries) {
+                  emit(s.kind, s.text);
+                }
+              }
+            } catch {
+              if (line.trim().length > 0 && line.trim().length < 200) {
+                emit('status', line.trim());
+              }
+            }
+          }
+        : undefined,
+    });
+
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `agy が終了コード ${res.code} で失敗しました`);
     }
-    try {
-      const parsed = JSON.parse(res.stdout.trim());
+
+    let parsed = lastResultObj;
+    if (!parsed) {
+      const lines = res.stdout.trim().split('\n').reverse();
+      for (const l of lines) {
+        try {
+          const obj = JSON.parse(l);
+          parsed = obj.event === 'result' && obj.result ? obj.result : obj;
+          break;
+        } catch {
+          // continue
+        }
+      }
+    }
+
+    if (parsed && typeof parsed === 'object') {
       const textReply =
         (typeof parsed.response === 'string' && parsed.response.trim()) ||
         (typeof parsed.result === 'string' && parsed.result.trim()) ||
         (typeof parsed.text === 'string' && parsed.text.trim()) ||
+        streamedTextParts.join('').trim() ||
         '';
       const denied = Array.isArray(parsed.denied_actions)
         ? parsed.denied_actions
@@ -300,16 +501,16 @@ async function runAgentInWorkspace({
           : '処理を完了しました。';
       return {
         reply: textReply || fallbackReply,
-        sessionId: parsed.conversation_id || parsed.session_id || sessionId || null,
-        usedModel: parsed.model || cleanModel || null,
-      };
-    } catch {
-      return {
-        reply: res.stdout.trim() || res.stderr.trim() || '処理を完了しました。',
-        sessionId: sessionId || null,
-        usedModel: cleanModel || null,
+        sessionId: parsed.conversation_id || parsed.session_id || detectedSessionId,
+        usedModel: parsed.model || detectedModel,
       };
     }
+
+    return {
+      reply: res.stdout.trim() || res.stderr.trim() || '処理を完了しました。',
+      sessionId: detectedSessionId,
+      usedModel: detectedModel,
+    };
   }
 
   if (agent === 'claude') {
@@ -319,43 +520,89 @@ async function runAgentInWorkspace({
       '--permission-mode',
       'acceptEdits',
       '--output-format',
-      'json',
+      stream ? 'stream-json' : 'json',
     ];
+    if (stream) {
+      args.push('--verbose');
+    }
     if (cleanModel) {
       args.push('--model', cleanModel);
     }
     if (sessionId) {
       args.push('--resume', sessionId);
     }
-    const res = await runCommandAsync('claude', args, { cwd: workspaceDir });
+
+    let lastResultObj = null;
+    let detectedSessionId = sessionId || null;
+    let detectedModel = cleanModel || readClaudeDefaultModel();
+
+    const res = await runCommandAsync('claude', args, {
+      cwd: workspaceDir,
+      onStdoutLine: stream
+        ? (line) => {
+            try {
+              const evt = JSON.parse(line);
+              if (evt.session_id) detectedSessionId = evt.session_id;
+              if (evt.model) detectedModel = evt.model;
+              if (evt.type === 'result') {
+                lastResultObj = evt;
+              }
+              const summaries = summarizeStreamEvent(evt);
+              if (summaries) {
+                for (const s of summaries) emit(s.kind, s.text);
+              }
+            } catch {
+              // ignore non-JSON
+            }
+          }
+        : undefined,
+    });
+
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `claude が終了コード ${res.code} で失敗しました`);
     }
-    try {
-      const parsed = JSON.parse(res.stdout.trim());
+
+    let parsed = lastResultObj;
+    if (!parsed) {
+      const lines = res.stdout.trim().split('\n').reverse();
+      for (const l of lines) {
+        try {
+          parsed = JSON.parse(l);
+          break;
+        } catch {
+          // continue
+        }
+      }
+    }
+
+    if (parsed && typeof parsed === 'object') {
       const modelKeys =
         parsed.modelUsage && typeof parsed.modelUsage === 'object'
           ? Object.keys(parsed.modelUsage)
           : [];
       return {
-        reply: parsed.result || parsed.text || res.stdout.trim(),
-        sessionId: parsed.session_id || sessionId || null,
-        usedModel: modelKeys[0] || parsed.model || cleanModel || readClaudeDefaultModel(),
-      };
-    } catch {
-      return {
-        reply: res.stdout.trim() || res.stderr.trim(),
-        sessionId: sessionId || null,
-        usedModel: cleanModel || readClaudeDefaultModel(),
+        reply: parsed.result || parsed.text || '処理を完了しました。',
+        sessionId: parsed.session_id || detectedSessionId,
+        usedModel: modelKeys[0] || parsed.model || detectedModel,
       };
     }
+
+    return {
+      reply: res.stdout.trim() || res.stderr.trim(),
+      sessionId: detectedSessionId,
+      usedModel: detectedModel,
+    };
   }
 
   if (agent === 'codex') {
     const args = sessionId
       ? ['exec', 'resume', '--last', prompt]
       : ['exec', '--full-auto', ...(cleanModel ? ['--model', cleanModel] : []), prompt];
-    const res = await runCommandAsync('codex', args, { cwd: workspaceDir });
+    const res = await runCommandAsync('codex', args, {
+      cwd: workspaceDir,
+      onStdoutLine: stream ? (line) => emit('text', line.slice(0, 160)) : undefined,
+      onStderrLine: stream ? (line) => emit('status', line.slice(0, 160)) : undefined,
+    });
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `codex が終了コード ${res.code} で失敗しました`);
     }
@@ -374,7 +621,11 @@ async function runAgentInWorkspace({
       'auto_edit',
       ...(cleanModel ? ['-m', cleanModel] : []),
     ];
-    const res = await runCommandAsync('gemini', args, { cwd: workspaceDir });
+    const res = await runCommandAsync('gemini', args, {
+      cwd: workspaceDir,
+      onStdoutLine: stream ? (line) => emit('text', line.slice(0, 160)) : undefined,
+      onStderrLine: stream ? (line) => emit('status', line.slice(0, 160)) : undefined,
+    });
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `gemini が終了コード ${res.code} で失敗しました`);
     }
@@ -393,6 +644,8 @@ async function runAgentInWorkspace({
       cwd: workspaceDir,
       shell: true,
       env: { SHIRUBE_PROMPT: prompt, SHIRUBE_MODEL: cleanModel },
+      onStdoutLine: stream ? (line) => emit('text', line.slice(0, 160)) : undefined,
+      onStderrLine: stream ? (line) => emit('status', line.slice(0, 160)) : undefined,
     });
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `カスタムコマンドが終了コード ${res.code} で失敗しました`);
@@ -479,7 +732,8 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
       return;
     }
 
-    if (req.method === 'POST' && urlPath === '/api/chat') {
+    if (req.method === 'POST' && (urlPath === '/api/chat' || urlPath === '/api/chat-stream')) {
+      const isStream = urlPath === '/api/chat-stream';
       if (token) {
         const authHeader = req.headers.authorization || '';
         if (authHeader !== `Bearer ${token}`) {
@@ -507,7 +761,34 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
           return;
         }
 
+        const logs = [];
+        const writeSse = (eventName, data) => {
+          if (!isStream || res.writableEnded) return;
+          res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+        const recordLog = (entry) => {
+          logs.push(entry);
+          writeSse('log', entry);
+        };
+
+        if (isStream) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'Access-Control-Allow-Origin': origin || '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+            'Access-Control-Allow-Private-Network': 'true',
+          });
+        }
+
         const workspaceDir = path.join(workspacesRoot, sanitizeDocId(docId));
+        recordLog({
+          time: new Date().toISOString(),
+          kind: 'status',
+          text: `ワークスペースを準備中 (${Object.keys(files).length} ファイル)`,
+        });
         syncFilesToWorkspace(workspaceDir, files, rulesContent);
         const beforeFiles = readWorkspaceFiles(workspaceDir);
 
@@ -521,6 +802,12 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
           .filter(Boolean)
           .join('\n');
 
+        recordLog({
+          time: new Date().toISOString(),
+          kind: 'status',
+          text: `${agent} を起動しています${model ? ` (${model})` : ''}...`,
+        });
+
         const result = await runAgentInWorkspace({
           agent,
           model,
@@ -528,34 +815,48 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
           workspaceDir,
           prompt: fullPrompt,
           sessionId,
+          stream: isStream,
+          onProgress: recordLog,
         });
 
         const afterFiles = readWorkspaceFiles(workspaceDir);
         const changedPaths = computeChangedPaths(beforeFiles, afterFiles);
 
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            reply: result.reply,
-            sessionId: result.sessionId,
-            usedModel: result.usedModel ?? null,
-            files: afterFiles,
-            changedPaths,
-          },
-          origin
-        );
+        if (changedPaths.length > 0) {
+          recordLog({
+            time: new Date().toISOString(),
+            kind: 'status',
+            text: `${changedPaths.length} ファイルの変更を検出しました`,
+          });
+        }
+
+        const payload = {
+          ok: true,
+          reply: result.reply,
+          sessionId: result.sessionId,
+          usedModel: result.usedModel ?? null,
+          files: afterFiles,
+          changedPaths,
+          logs,
+        };
+
+        if (isStream) {
+          writeSse('done', payload);
+          res.end();
+        } else {
+          sendJson(res, 200, payload, origin);
+        }
       } catch (err) {
-        sendJson(
-          res,
-          500,
-          {
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          },
-          origin
-        );
+        const errPayload = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+        if (isStream && res.headersSent) {
+          res.write(`event: error\ndata: ${JSON.stringify(errPayload)}\n\n`);
+          res.end();
+        } else {
+          sendJson(res, 500, errPayload, origin);
+        }
       }
       return;
     }
