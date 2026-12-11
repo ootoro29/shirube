@@ -28,7 +28,11 @@ interface CitationsModalProps {
   highlightCiteKey?: string | null;
   onUpdateReferences: (next: PaperReference[]) => void;
   onCreateReadingNote: (ref: PaperReference) => void;
-  onOpenPdfSideBySide: (title: string, url: string, isObjectUrl?: boolean) => void;
+  onOpenPdfSideBySide: (
+    title: string,
+    url: string,
+    options?: { isObjectUrl?: boolean; arxivId?: string; file?: File }
+  ) => void;
   onClose: () => void;
 }
 
@@ -126,7 +130,10 @@ export default function CitationsModal({
     const file = files?.[0];
     if (!file) return;
     const objUrl = URL.createObjectURL(file);
-    onOpenPdfSideBySide(file.name.replace(/\.pdf$/i, ''), objUrl, true);
+    onOpenPdfSideBySide(file.name.replace(/\.pdf$/i, ''), objUrl, {
+      isObjectUrl: true,
+      file,
+    });
     onClose();
   };
 
@@ -345,13 +352,16 @@ export default function CitationsModal({
                         <button
                           type="button"
                           onClick={() => {
-                            onOpenPdfSideBySide(ref.title, ref.pdfUrl!, false);
+                            onOpenPdfSideBySide(ref.title, ref.pdfUrl!, {
+                              isObjectUrl: false,
+                              arxivId: ref.arxivId,
+                            });
                             onClose();
                           }}
                           className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2.5 py-1 text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
                         >
                           <FileText className="h-3 w-3 text-[#2B4C7E]" />
-                          横でPDFを読む
+                          横で構造読解 / PDF
                         </button>
                       )}
 
