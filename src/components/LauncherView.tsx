@@ -156,7 +156,7 @@ export default function LauncherView({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".zip,.md,.markdown,application/zip,text/markdown"
+              accept=".shirube,.zip,.md,.markdown,application/zip,application/vnd.shirube+zip,text/markdown"
               className="hidden"
               onChange={(e) => void handleFileSelect(e.target.files)}
             />
@@ -182,7 +182,7 @@ export default function LauncherView({
               className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
             >
               <Upload className="h-3.5 w-3.5" />
-              ZIP / MD
+              .shirube / ZIP
             </button>
             {featureConfig.cloudFeaturesEnabled && (
               <button

@@ -248,31 +248,72 @@ export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, st
 }
 
 /**
- * Generates a ZIP Blob representing a ShirubeDocument's folder structure.
- * Optionally includes AGENT_PROMPT.md for coding agent handoff.
+ * Generates a ZIP-based Blob representing a ShirubeDocument's folder structure.
+ * Supports both standard `.zip` (for unzipping into Git / coding agents) and
+ * single-file `.shirube` packages (standard ZIP container + `manifest.json`, like .docx/.epub).
  */
 export async function buildDocumentZipBlob(
   doc: ShirubeDocument,
-  options?: { agentPromptContent?: string }
+  options?: { agentPromptContent?: string; format?: 'zip' | 'shirube' }
 ): Promise<{
   blob: Blob;
   filename: string;
 }> {
+  const format = options?.format ?? 'zip';
   const zip = new JSZip();
   const rootFolderName = sanitizePathSegment(doc.root.title, 'shirube-deck');
-  const rootFolder = zip.folder(rootFolderName);
-  if (!rootFolder) throw new Error('ZIPフォルダの作成に失敗しました');
+  const target = format === 'shirube' ? zip : zip.folder(rootFolderName);
+  if (!target) throw new Error('ZIPコンテナの作成に失敗しました');
+
+  if (format === 'shirube') {
+    target.file(
+      'manifest.json',
+      JSON.stringify(
+        {
+          format: 'shirube-package',
+          schemaVersion: SHIRUBE_SCHEMA_VERSION,
+          appVersion: SHIRUBE_APP_VERSION,
+          title: doc.root.title,
+          exportedAt: new Date().toISOString(),
+        },
+        null,
+        2
+      ) + '\n'
+    );
+  }
 
   const fileMap = serializeDocumentToFileMap(doc);
   for (const [relPath, content] of fileMap.entries()) {
-    rootFolder.file(relPath, content);
+    target.file(relPath, content);
   }
   if (options?.agentPromptContent) {
-    rootFolder.file('AGENT_PROMPT.md', options.agentPromptContent);
+    target.file('AGENT_PROMPT.md', options.agentPromptContent);
   }
 
-  const blob = await zip.generateAsync({ type: 'blob' });
-  return { blob, filename: `${rootFolderName}.zip` };
+  const rawBlob = await zip.generateAsync({ type: 'blob' });
+  const blob =
+    format === 'shirube'
+      ? new Blob([rawBlob], { type: 'application/vnd.shirube+zip' })
+      : rawBlob;
+
+  return {
+    blob,
+    filename:
+      format === 'shirube'
+        ? `${rootFolderName}.shirube`
+        : `${rootFolderName}.zip`,
+  };
+}
+
+function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -282,15 +323,23 @@ export async function exportDocumentToFolderZip(
   doc: ShirubeDocument,
   options?: { agentPromptContent?: string }
 ): Promise<void> {
-  const { blob, filename } = await buildDocumentZipBlob(doc, options);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const { blob, filename } = await buildDocumentZipBlob(doc, {
+    ...options,
+    format: 'zip',
+  });
+  triggerDownload(blob, filename);
+}
+
+/**
+ * Exports a ShirubeDocument as a single `.shirube` package file (ZIP container + manifest.json).
+ */
+export async function exportDocumentToShirubePackage(
+  doc: ShirubeDocument
+): Promise<void> {
+  const { blob, filename } = await buildDocumentZipBlob(doc, {
+    format: 'shirube',
+  });
+  triggerDownload(blob, filename);
 }
 
 /**
@@ -781,7 +830,12 @@ export async function importDocumentFromDataTransfer(
   }
 
   const file = files[0];
-  if (file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip')) {
+  const lower = file.name.toLowerCase();
+  if (
+    lower.endsWith('.shirube') ||
+    lower.endsWith('.zip') ||
+    file.type.includes('zip')
+  ) {
     return importDocumentFromZip(file);
   }
 

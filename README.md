@@ -57,25 +57,31 @@
 
 ---
 
-## エクスポートされるフォルダ構造（ZIP）
+## エクスポート形式（`.shirube` 単一ファイル / フォルダ構造 ZIP）
 
-「エクスポート」を実行すると、木構造がそのまま標準的なフォルダ＆Markdown 構造の ZIP として書き出されます。VS Code、Git、Marp、Claude Code / Cursor などのコーディングエージェントへそのまま渡して活用できます。
+導（Shirube）は用途に応じて 2 つの形式で書き出し・読み込みできます。
+
+1. **`.shirube` パッケージ形式（1ファイルでのやり取り用）**
+   - `.docx` や `.epub` と同じく、**中身は標準の ZIP コンテナ（`manifest.json` + `_macros.json` + `deck.md` + `nodes/` + `decks/`）** です。
+   - メール・チャット・Google Drive 等で 1 ファイルのまま安全に受け渡しでき、導（Shirube）へドラッグ＆ドロップするだけで即座に開けます。拡張子を `.zip` に変えればそのまま解凍できるため、ロックインの心配もありません。
+2. **フォルダ構造 ZIP 形式（Git / コーディングエージェント連携用）**
+   - 解凍するだけで VS Code、Git、Marp、Claude Code / Cursor などがそのまま読み書きできる標準ディレクトリ構造として出力されます。
 
 ```text
 <root-deck-title>/
 ├── _macros.json                        # カスタム LaTeX マクロ定義
-├── deck.md                             # ルート Deck（Frontmatter + # セクション + ## 主張 + 子リンク）
+├── deck.md                             # ルート構成（Frontmatter + # セクション + ## 主張 + 子リンク）
 ├── nodes/
-│   ├── symmetric-eigenvector.node.md   # ルート直下の子 Node（Markdown + LaTeX + コード）
+│   ├── symmetric-eigenvector.node.md   # ルート直下の子ノート（Markdown + LaTeX + コード + 図）
 │   └── numpy-verify.node.md
 └── decks/
-    └── <sub-deck>/                     # 子 Deck（再帰ネスト）
+    └── <sub-deck>/                     # 子構成（再帰ネスト）
         ├── deck.md
         └── nodes/
             └── detail-proof.node.md
 ```
 
-インポートは**ローカルディレクトリ（選択／ドラッグ＆ドロップ）**、フォルダ構造の `.zip`、単一の `.md` ファイルのすべてに対応しています。
+インポートは **`.shirube` パッケージ**、**ローカルディレクトリ（選択／ドラッグ＆ドロップ）**、フォルダ構造の **`.zip`**、単一の **`.md`** ファイルのすべてに対応しています。
 
 ---
 

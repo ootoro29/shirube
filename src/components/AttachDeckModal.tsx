@@ -54,12 +54,15 @@ export default function AttachDeckModal({
     setBusy(true);
     try {
       const file = files[0];
+      const lower = file.name.toLowerCase();
       const imported =
-        file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip')
+        lower.endsWith('.shirube') ||
+        lower.endsWith('.zip') ||
+        file.type.includes('zip')
           ? await importDocumentFromZip(file)
           : importDocumentFromSingleMarkdown(
               await file.text(),
-              file.name.replace(/\.(md|markdown)$/i, '').trim() || '取り込んだ Deck'
+              file.name.replace(/\.(md|markdown)$/i, '').trim() || '取り込んだ構成'
             );
       onAttachDeck(imported.root, imported.macros);
       onClose();
@@ -107,7 +110,7 @@ export default function AttachDeckModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".zip,.md,.markdown,application/zip,text/markdown"
+                accept=".shirube,.zip,.md,.markdown,application/zip,application/vnd.shirube+zip,text/markdown"
                 className="hidden"
                 onChange={(e) => void handleFileChange(e.target.files)}
               />
@@ -127,7 +130,7 @@ export default function AttachDeckModal({
                 className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-2 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-50 cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5 text-[#6E6A63]" />
-                ZIP / MD を選択
+                .shirube / ZIP / MD
               </button>
             </div>
             {error && <p className="mt-2 text-xs text-[#9B2C2C]">{error}</p>}

@@ -7,15 +7,18 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bot,
+  ChevronDown,
   ChevronRight,
   Cloud,
   Download,
+  FileArchive,
   FileText,
   Folder,
   FolderPlus,
   GitBranch,
   ImagePlus,
   Minus,
+  Package,
   Plus,
   Presentation,
   Share2,
@@ -43,7 +46,10 @@ import {
   writeDocumentToDirectoryHandle,
   type FsDirectoryHandleLike,
 } from '@/lib/fsSync';
-import { exportDocumentToFolderZip } from '@/lib/documentCodec';
+import {
+  exportDocumentToFolderZip,
+  exportDocumentToShirubePackage,
+} from '@/lib/documentCodec';
 import { renderFormulaToHtml, renderInlineMathText } from '@/lib/markdown';
 import {
   cloneDeckWithFreshIds,
@@ -731,6 +737,7 @@ export default function DocumentEditorView({
   const [showShareModal, setShowShareModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showAgentModal, setShowAgentModal] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(
     DEFAULT_EDITOR_SETTINGS
   );
@@ -1238,8 +1245,15 @@ export default function DocumentEditorView({
   };
 
   const handleExportZip = async () => {
+    setShowExportMenu(false);
     await exportDocumentToFolderZip(document);
     notify('フォルダ構造の ZIP ファイルを書き出しました');
+  };
+
+  const handleExportShirube = async () => {
+    setShowExportMenu(false);
+    await exportDocumentToShirubePackage(document);
+    notify('.shirube パッケージファイルを書き出しました');
   };
 
   return (
@@ -1379,14 +1393,58 @@ export default function DocumentEditorView({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleExportZip()}
-            className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-3 py-1 text-xs text-[#FAF9F6] transition hover:bg-[#33312D] cursor-pointer"
-          >
-            <Download className="h-3 w-3" />
-            エクスポート
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowExportMenu((v) => !v)}
+              className="inline-flex items-center gap-1 border border-[#1B1A18] bg-[#1B1A18] px-3 py-1 text-xs text-[#FAF9F6] transition hover:bg-[#33312D] cursor-pointer"
+            >
+              <Download className="h-3 w-3" />
+              <span>出力</span>
+              <ChevronDown className="h-3 w-3 opacity-80" />
+            </button>
+
+            {showExportMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setShowExportMenu(false)}
+                />
+                <div className="absolute right-0 z-30 mt-1.5 w-64 border border-[#CFC9BC] bg-white p-1 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportShirube()}
+                    className="flex w-full items-start gap-2.5 px-2.5 py-2 text-left transition hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <Package className="mt-0.5 h-4 w-4 shrink-0 text-[#2B4C7E]" />
+                    <div>
+                      <div className="text-xs font-semibold text-[#1B1A18]">
+                        .shirube ファイル出力
+                      </div>
+                      <div className="text-[11px] text-[#6E6A63]">
+                        1ファイルでやり取り（中身は標準 ZIP 構造）
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportZip()}
+                    className="mt-0.5 flex w-full items-start gap-2.5 px-2.5 py-2 text-left transition hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <FileArchive className="mt-0.5 h-4 w-4 shrink-0 text-[#5C5850]" />
+                    <div>
+                      <div className="text-xs font-semibold text-[#1B1A18]">
+                        フォルダ構造 ZIP 出力
+                      </div>
+                      <div className="text-[11px] text-[#6E6A63]">
+                        解凍して Git / エージェントで直接編集
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
 

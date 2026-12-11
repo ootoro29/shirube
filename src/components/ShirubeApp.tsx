@@ -194,8 +194,11 @@ export default function ShirubeApp() {
   };
 
   const handleImportFile = async (file: File) => {
+    const lower = file.name.toLowerCase();
     const imported =
-      file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip')
+      lower.endsWith('.shirube') ||
+      lower.endsWith('.zip') ||
+      file.type.includes('zip')
         ? await importDocumentFromZip(file)
         : importDocumentFromSingleMarkdown(
             await file.text(),
