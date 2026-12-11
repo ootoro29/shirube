@@ -67,7 +67,6 @@ import {
   exportDocumentToObsidianZip,
   loadSavedObsidianVaultName,
 } from '@/lib/obsidian';
-import { printDeckAsSinglePdf } from '@/lib/printExport';
 import {
   collectWikilinkTargets,
   findBacklinksForNode,
@@ -94,6 +93,7 @@ import GroupNodesModal from './GroupNodesModal';
 import ImageGallery from './ImageGallery';
 import MacroModal from './MacroModal';
 import MarkdownPreview from './MarkdownPreview';
+import PrintPreviewModal from './PrintPreviewModal';
 import QuickSearchModal from './QuickSearchModal';
 import ShareModal from './ShareModal';
 import type { SearchHit } from '@/lib/search';
@@ -974,6 +974,7 @@ export default function DocumentEditorView({
   const [showAgentChat, setShowAgentChat] = useState(false);
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [undoStack, setUndoStack] = useState<ShirubeDocument[]>([]);
   const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
   const lastUndoAtRef = useRef<number>(0);
@@ -2448,9 +2449,7 @@ export default function DocumentEditorView({
                     type="button"
                     onClick={() => {
                       setShowExportMenu(false);
-                      void printDeckAsSinglePdf(currentDeck, document.macros).catch(
-                        () => notify('PDF / 印刷ビューの作成に失敗しました')
-                      );
+                      setShowPrintPreview(true);
                     }}
                     className="mt-0.5 flex w-full items-start gap-2.5 border-t border-[#F0EDE6] px-2.5 py-2 text-left transition hover:bg-[#FAF9F6] cursor-pointer"
                   >
@@ -2460,7 +2459,7 @@ export default function DocumentEditorView({
                         印刷 / PDF 保存（1構造まとめ）
                       </div>
                       <div className="text-[11px] text-[#6E6A63]">
-                        現在の構成・数式・図・全ノートを 1 つの見返し用 PDF へ
+                        A4 プレビューを確認して「文書名.pdf」で保存
                       </div>
                     </div>
                   </button>
@@ -3207,6 +3206,14 @@ export default function DocumentEditorView({
           document={document}
           onSelectHit={handleSelectSearchHit}
           onClose={() => setShowQuickSearch(false)}
+        />
+      )}
+
+      {showPrintPreview && (
+        <PrintPreviewModal
+          deck={currentDeck}
+          macros={document.macros}
+          onClose={() => setShowPrintPreview(false)}
         />
       )}
 

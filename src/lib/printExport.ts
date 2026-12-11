@@ -15,6 +15,48 @@ function escapeHtml(text: string): string {
 }
 
 /**
+ * Extracts only KaTeX CSS rules and KaTeX @font-face declarations from the loaded page,
+ * resolving relative font URLs to absolute URLs so the print document renders crisp math
+ * without pulling in Tailwind Preflight resets or editor chrome styles.
+ */
+function extractKatexCssFromDocument(): string {
+  if (typeof window === 'undefined') return '';
+  const rules: string[] = [];
+
+  for (const sheet of Array.from(window.document.styleSheets)) {
+    const baseHref = sheet.href || window.location.href;
+    let cssRules: CSSRuleList;
+    try {
+      cssRules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    for (const rule of Array.from(cssRules)) {
+      const text = rule.cssText;
+      if (
+        text.includes('.katex') ||
+        (text.startsWith('@font-face') && /KaTeX/i.test(text))
+      ) {
+        const resolved = text.replace(
+          /url\((['"]?)([^)'"]+)\1\)/g,
+          (match, quote: string, rawUrl: string) => {
+            if (/^(data:|https?:|blob:)/i.test(rawUrl)) return match;
+            try {
+              return `url(${quote}${new URL(rawUrl, baseHref).href}${quote})`;
+            } catch {
+              return match;
+            }
+          }
+        );
+        rules.push(resolved);
+      }
+    }
+  }
+
+  return rules.join('\n');
+}
+
+/**
  * Replaces fenced ```mermaid and ```svg code blocks inside a rendered Markdown HTML string
  * with crisp inline SVGs so they print cleanly into the single-structure PDF.
  */
@@ -50,7 +92,7 @@ async function enhanceDiagramsForPrint(html: string): Promise<string> {
         figure.innerHTML = svg;
         pre.replaceWith(figure);
       } catch {
-        // Leave code block as fallback
+        // Keep code block as fallback
       }
     } else if (isSvg) {
       const sanitized = sanitizeSvgMarkup(rawText);
@@ -89,19 +131,14 @@ async function renderNodeForPrint(
           .join('')}</div>`
       : '';
 
-  const statusBadge =
-    node.status === 'verified'
-      ? '<span class="print-badge print-badge-done">完了</span>'
-      : '<span class="print-badge">下書き</span>';
-
   return `
-    <div class="print-note">
-      <div class="print-note-header">
-        <span class="print-note-title">${escapeHtml(node.title || '無題のノート')}</span>
-        ${statusBadge}
-      </div>
-      <div class="shirube-prose print-note-body">${bodyHtml}${imagesHtml}</div>
-    </div>
+    <article class="print-note">
+      <h4 class="print-note-heading">
+        <span class="print-note-mark">ノート</span>
+        <span>${escapeHtml(node.title || '無題のノート')}</span>
+      </h4>
+      <div class="print-prose">${bodyHtml}${imagesHtml}</div>
+    </article>
   `;
 }
 
@@ -116,7 +153,8 @@ async function renderDeckForPrint(
     const sec = deck.sections[sIdx];
     const claimsHtml: string[] = [];
 
-    for (const claim of sec.claims) {
+    for (let cIdx = 0; cIdx < sec.claims.length; cIdx++) {
+      const claim = sec.claims[cIdx];
       const sentenceHtml = renderInlineMathText(claim.topicSentence, macros);
       const formulaHtml = claim.keyFormula.trim()
         ? `<div class="print-formula">${renderFormulaToHtml(claim.keyFormula, macros)}</div>`
@@ -127,7 +165,7 @@ async function renderDeckForPrint(
           : '';
       const bulletsHtml =
         claim.keyBullets && claim.keyBullets.trim()
-          ? `<div class="shirube-prose print-bullets">${await enhanceDiagramsForPrint(
+          ? `<div class="print-prose print-bullets">${await enhanceDiagramsForPrint(
               renderMarkdownToHtml(claim.keyBullets, macros)
             )}</div>`
           : '';
@@ -156,7 +194,10 @@ async function renderDeckForPrint(
 
       claimsHtml.push(`
         <div class="print-claim">
-          <div class="print-claim-title">${sentenceHtml || '（未入力の項目）'}</div>
+          <h3 class="print-claim-title">
+            <span class="print-claim-num">${sIdx + 1}.${cIdx + 1}</span>
+            <span>${sentenceHtml || '（未入力の項目）'}</span>
+          </h3>
           ${formulaHtml}
           ${codeHtml}
           ${bulletsHtml}
@@ -178,17 +219,21 @@ async function renderDeckForPrint(
   }
 
   if (depth === 0) {
+    const today = new Date().toISOString().slice(0, 10);
     const tocItems = deck.sections
       .map(
         (s, idx) =>
-          `<li><span class="print-toc-num">${String(idx + 1).padStart(2, '0')}</span> ${escapeHtml(
+          `<li><span class="print-toc-num">${String(idx + 1).padStart(2, '0')}</span><span>${escapeHtml(
             s.heading || '無題のセクション'
-          )}</li>`
+          )}</span></li>`
       )
       .join('');
     return `
       <header class="print-doc-header">
-        <div class="print-brand">導 — Shirube</div>
+        <div class="print-doc-meta">
+          <span class="print-brand">導 — Shirube</span>
+          <span class="print-date">${today}</span>
+        </div>
         <h1 class="print-doc-title">${escapeHtml(deck.title || '無題の文書')}</h1>
         ${deck.subtitle.trim() ? `<p class="print-doc-subtitle">${escapeHtml(deck.subtitle.trim())}</p>` : ''}
       </header>
@@ -214,82 +259,114 @@ async function renderDeckForPrint(
 }
 
 /**
- * Generates a single, publication-grade printable HTML view for an entire Shirube Deck
- * (sections + claims + formulas + code + diagrams + all child notes + nested sub-decks)
- * and opens the browser's Print / Save as PDF dialog via a hidden iframe (no popup blockers).
+ * Builds a complete, standalone, publication-grade HTML document for printing / PDF saving.
+ * Uses extracted KaTeX CSS (zero Tailwind Preflight conflict) and clean A4 academic typography.
  */
-export async function printDeckAsSinglePdf(
+export async function buildPrintableDeckHtml(
   deck: DeckItem,
   macros: Record<string, string>
-): Promise<void> {
+): Promise<{ title: string; html: string }> {
+  const safeTitle = (deck.title || '無題の文書').trim();
   const bodyHtml = await renderDeckForPrint(deck, macros, 0);
+  const katexCss = extractKatexCssFromDocument();
 
-  // Collect loaded stylesheet links (including KaTeX CSS bundled by Next.js)
-  const styleTags = Array.from(
-    window.document.querySelectorAll('link[rel="stylesheet"], style')
-  )
-    .map((el) => el.outerHTML)
-    .join('\n');
-
-  const printDocHtml = `<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
-  <title>${escapeHtml(deck.title || '導 — Shirube')}</title>
-  ${styleTags}
+  <title>${escapeHtml(safeTitle)}</title>
   <style>
-    @page { size: A4; margin: 16mm 15mm; }
-    * { box-sizing: border-box; }
+${katexCss}
+  </style>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm 18mm 16mm;
+    }
+    * {
+      box-sizing: border-box;
+    }
     html, body {
-      background: #ffffff !important;
-      color: #1B1A18 !important;
-      font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Inter, sans-serif;
-      font-size: 10.5pt;
-      line-height: 1.7;
       margin: 0;
       padding: 0;
+      background: #ffffff;
+      color: #1B1A18;
+      font-family: 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', Inter, sans-serif;
+      font-size: 10pt;
+      line-height: 1.75;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
-    .print-container {
-      max-width: 100%;
+    .print-sheet {
+      max-width: 178mm;
       margin: 0 auto;
+      padding: 4px 0;
     }
+    @media screen {
+      body {
+        background: #EFECE4;
+        padding: 20px 16px 40px;
+      }
+      .print-sheet {
+        background: #ffffff;
+        max-width: 210mm;
+        min-height: 297mm;
+        padding: 18mm 16mm;
+        box-shadow: 0 4px 24px rgba(27, 26, 24, 0.12);
+      }
+    }
+
+    /* Document Header */
     .print-doc-header {
-      border-bottom: 2px solid #1B1A18;
+      border-bottom: 1.5px solid #1B1A18;
       padding-bottom: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 20px;
+    }
+    .print-doc-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 8.5pt;
+      color: #6E6A63;
     }
     .print-brand {
       font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
-      font-size: 9pt;
       color: #2B4C7E;
-      letter-spacing: 0.08em;
-      margin-bottom: 4px;
+      letter-spacing: 0.06em;
+    }
+    .print-date {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #8F8A80;
     }
     .print-doc-title {
       font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
       font-size: 20pt;
       font-weight: 600;
+      line-height: 1.35;
       margin: 0;
       color: #1B1A18;
     }
     .print-doc-subtitle {
       font-size: 10pt;
-      color: #6E6A63;
-      margin: 4px 0 0;
+      color: #5C5850;
+      margin: 6px 0 0;
     }
+
+    /* Table of Contents */
     .print-toc {
       background: #FAF9F6;
       border: 1px solid #E6E2D8;
-      padding: 10px 14px;
-      margin-bottom: 20px;
+      padding: 10px 16px;
+      margin-bottom: 24px;
       font-size: 9.5pt;
     }
     .print-toc-label {
+      font-size: 8pt;
       font-weight: 600;
-      color: #5C5850;
-      margin-bottom: 4px;
-      font-size: 8.5pt;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.14em;
+      color: #8F8A80;
+      margin-bottom: 6px;
     }
     .print-toc ol {
       list-style: none;
@@ -297,132 +374,235 @@ export async function printDeckAsSinglePdf(
       padding: 0;
     }
     .print-toc li {
-      margin: 2px 0;
+      display: flex;
+      gap: 8px;
+      margin: 3px 0;
+      color: #1B1A18;
     }
     .print-toc-num {
-      font-family: monospace;
-      color: #8F8A80;
-      margin-right: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #2B4C7E;
+      flex-shrink: 0;
     }
+
+    /* Sections */
     .print-section {
-      margin-top: 20px;
+      margin-top: 24px;
     }
     .print-section-heading {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
       font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
-      font-size: 13.5pt;
+      font-size: 14pt;
       font-weight: 600;
+      line-height: 1.4;
+      color: #1B1A18;
       border-bottom: 1px solid #CFC9BC;
-      padding-bottom: 4px;
-      margin: 0 0 12px;
+      padding-bottom: 5px;
+      margin: 0 0 14px;
       break-after: avoid;
       page-break-after: avoid;
     }
     .print-sec-num {
-      font-family: monospace;
-      font-size: 10pt;
-      color: #8F8A80;
-      margin-right: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5pt;
+      color: #2B4C7E;
+      flex-shrink: 0;
     }
+
+    /* Claims */
     .print-claim {
-      border-left: 2px solid #CFC9BC;
-      padding-left: 12px;
-      margin-bottom: 14px;
+      margin-bottom: 18px;
     }
     .print-claim-title {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
       font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
       font-size: 11.5pt;
       font-weight: 600;
+      line-height: 1.55;
       color: #1B1A18;
+      margin: 0 0 6px;
       break-after: avoid;
       page-break-after: avoid;
     }
+    .print-claim-num {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9pt;
+      color: #8F8A80;
+      flex-shrink: 0;
+    }
     .print-formula {
-      margin: 8px 0;
-      overflow-x: visible;
+      margin: 8px 0 10px;
+      padding: 6px 10px;
+      background: #FAF9F6;
+      border-left: 2.5px solid #2B4C7E;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .print-formula .katex-display {
+      margin: 4px 0;
     }
     .print-code {
-      background: #FAF9F6 !important;
-      color: #1B1A18 !important;
+      background: #FAF9F6;
+      color: #1B1A18;
       border: 1px solid #E6E2D8;
-      padding: 8px 10px;
+      padding: 9px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 8.5pt;
+      line-height: 1.55;
       white-space: pre-wrap;
       word-break: break-word;
-      margin: 8px 0;
+      margin: 8px 0 10px;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
+
+    /* Notes (clean editorial inset, allows natural page flow without big blank gaps) */
     .print-children {
       margin-top: 8px;
     }
     .print-note {
-      background: #FAF9F6;
-      border: 1px solid #E6E2D8;
-      padding: 10px 14px;
-      margin: 8px 0;
-      break-inside: avoid-page;
+      margin: 10px 0 14px 10px;
+      padding: 8px 0 8px 14px;
+      border-left: 2px solid #CFC9BC;
     }
-    .print-note-header {
+    .print-note-heading {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      border-bottom: 1px solid #ECE8DF;
-      padding-bottom: 4px;
-      margin-bottom: 8px;
-    }
-    .print-note-title {
+      gap: 8px;
       font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
       font-size: 10.5pt;
       font-weight: 600;
       color: #2B4C7E;
+      margin: 0 0 6px;
+      break-after: avoid;
+      page-break-after: avoid;
     }
-    .print-badge {
-      font-size: 8pt;
-      color: #6E6A63;
-      border: 1px solid #CFC9BC;
+    .print-note-mark {
+      font-family: 'Hiragino Kaku Gothic ProN', sans-serif;
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #5C5850;
+      background: #F0EDE6;
       padding: 1px 6px;
+      border-radius: 2px;
     }
-    .print-badge-done {
-      color: #2C5E47;
-      border-color: #2C5E47;
-    }
-    .print-note-body {
+
+    /* Prose typography inside notes & bullets */
+    .print-prose {
       font-size: 9.5pt;
-      line-height: 1.75;
+      line-height: 1.78;
+      color: #1B1A18;
     }
-    .print-note-body pre {
-      background: #FFFFFF !important;
-      color: #1B1A18 !important;
+    .print-prose h1, .print-prose h2, .print-prose h3 {
+      font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
+      font-weight: 600;
+      color: #1B1A18;
+      margin: 12px 0 4px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    .print-prose h1 { font-size: 11.5pt; }
+    .print-prose h2 { font-size: 10.5pt; border-bottom: 1px solid #ECE8DF; padding-bottom: 2px; }
+    .print-prose h3 { font-size: 9.8pt; color: #3D3A35; }
+    .print-prose p { margin: 5px 0 7px; }
+    .print-prose ul, .print-prose ol { margin: 4px 0 8px; padding-left: 20px; }
+    .print-prose li { margin: 2px 0; }
+    .print-prose blockquote {
+      margin: 8px 0;
+      padding: 6px 12px;
+      border-left: 2.5px solid #CFC9BC;
+      background: #FAF9F6;
+      color: #5C5850;
+    }
+    .print-prose code:not(pre code) {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 8.5pt;
+      background: #F0EDE6;
+      padding: 1px 4px;
+      border-radius: 2px;
+    }
+    .print-prose pre {
+      background: #FAF9F6;
+      color: #1B1A18;
       border: 1px solid #E6E2D8;
+      padding: 9px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 8.3pt;
+      line-height: 1.55;
       white-space: pre-wrap;
       word-break: break-word;
+      margin: 8px 0;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
+    .print-prose table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0;
+      font-size: 8.8pt;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .print-prose th, .print-prose td {
+      border-bottom: 1px solid #E6E2D8;
+      padding: 5px 8px;
+      text-align: left;
+    }
+    .print-prose th {
+      border-bottom: 1.5px solid #CFC9BC;
+      font-weight: 600;
+      color: #5C5850;
+    }
+    .print-prose .katex-display {
+      margin: 8px 0;
+      overflow: visible;
+    }
+    .shirube-wikilink {
+      color: #2B4C7E;
+      border-bottom: 1px dashed rgba(43, 76, 126, 0.5);
+      padding: 0 2px;
+    }
+
+    /* Diagrams & Images */
     .print-diagram {
       margin: 10px 0;
+      padding: 8px;
+      background: #FFFFFF;
+      border: 1px solid #ECE8DF;
       text-align: center;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
     .print-diagram svg {
       max-width: 100%;
+      max-height: 95mm;
       height: auto;
     }
     .print-figure {
-      margin: 8px 0;
+      margin: 10px 0;
       text-align: center;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
     .print-figure img {
       max-width: 100%;
-      max-height: 110mm;
+      max-height: 105mm;
       object-fit: contain;
     }
     .print-figure figcaption {
       font-size: 8.5pt;
       color: #6E6A63;
-      margin-top: 3px;
+      margin-top: 4px;
     }
+
+    /* Nested Sub-Deck */
     .print-subdeck {
-      margin: 12px 0;
-      padding: 10px 14px;
+      margin: 16px 0;
+      padding: 12px 16px;
       border: 1px solid #CFC9BC;
       border-left: 3px solid #2B4C7E;
       background: #FFFFFF;
@@ -432,16 +612,19 @@ export async function printDeckAsSinglePdf(
       align-items: center;
       gap: 8px;
       margin-bottom: 6px;
+      break-after: avoid;
+      page-break-after: avoid;
     }
     .print-subdeck-badge {
-      font-size: 8pt;
+      font-size: 7.5pt;
+      font-weight: 600;
       background: #2B4C7E;
       color: #FFFFFF;
       padding: 1px 6px;
     }
     .print-subdeck-title {
       font-family: 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
-      font-size: 12pt;
+      font-size: 12.5pt;
       font-weight: 600;
     }
     .print-subdeck-subtitle {
@@ -456,43 +639,61 @@ export async function printDeckAsSinglePdf(
   </style>
 </head>
 <body>
-  <div class="print-container">${bodyHtml}</div>
+  <div class="print-sheet">${bodyHtml}</div>
 </body>
 </html>`;
 
-  const iframe = window.document.createElement('iframe');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  iframe.setAttribute('aria-hidden', 'true');
-  window.document.body.appendChild(iframe);
+  return { title: safeTitle, html };
+}
 
-  const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-  if (!iframeDoc || !iframe.contentWindow) {
-    window.document.body.removeChild(iframe);
-    throw new Error('印刷用ビューの作成に失敗しました。');
+/**
+ * Triggers the browser's Print / Save as PDF dialog for a prepared printable HTML iframe,
+ * temporarily setting `window.document.title` to the Shirube document's title so that
+ * Chrome / Edge / Safari default the saved PDF filename to `<文書名>.pdf`.
+ */
+export async function triggerIframePrintWithTitle(
+  iframe: HTMLIFrameElement,
+  docTitle: string
+): Promise<void> {
+  const prevTitle = window.document.title;
+  const cleanFileNameTitle = docTitle
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .trim() || '導-Shirube';
+
+  window.document.title = cleanFileNameTitle;
+
+  const win = iframe.contentWindow;
+  if (!win) {
+    window.document.title = prevTitle;
+    return;
   }
 
-  iframeDoc.open();
-  iframeDoc.write(printDocHtml);
-  iframeDoc.close();
+  try {
+    if (iframe.contentDocument?.fonts?.ready) {
+      await iframe.contentDocument.fonts.ready;
+    }
+  } catch {
+    // ignore font wait errors
+  }
 
   await new Promise<void>((resolve) => {
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      window.document.title = prevTitle;
+      win.removeEventListener('afterprint', restore);
+      window.removeEventListener('afterprint', restore);
+      resolve();
+    };
+    win.addEventListener('afterprint', restore);
+    window.addEventListener('afterprint', restore);
+
     setTimeout(() => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } finally {
-        setTimeout(() => {
-          if (iframe.parentNode) {
-            iframe.parentNode.removeChild(iframe);
-          }
-          resolve();
-        }, 1200);
-      }
-    }, 350);
+      win.focus();
+      win.print();
+      // Fallback restore in case afterprint doesn't fire
+      setTimeout(restore, 1500);
+    }, 120);
   });
 }
