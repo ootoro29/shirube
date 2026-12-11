@@ -9,12 +9,18 @@ import {
   type LatexCompletionItem,
 } from '@/lib/latexCompletions';
 
+export interface WikilinkCandidate {
+  title: string;
+  subtitle?: string;
+}
+
 interface SmartMarkdownTextareaProps {
   value: string;
   onChange: (next: string) => void;
   macros: Record<string, string>;
   settings: EditorSettings;
   diagnosticMode?: 'markdown' | 'formula';
+  wikilinkCandidates?: WikilinkCandidate[];
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -24,6 +30,17 @@ interface SmartMarkdownTextareaProps {
   onEscape?: () => void;
   onPasteImageFile?: (file: File) => void;
   textareaRefExternal?: React.RefObject<HTMLTextAreaElement | null>;
+}
+
+function getWikilinkTriggerAtCursor(
+  value: string,
+  cursorPos: number
+): { start: number; query: string } | null {
+  const before = value.slice(0, cursorPos);
+  const match = before.match(/\[\[([^\]\n|]*)$/);
+  if (!match) return null;
+  const start = cursorPos - match[0].length;
+  return { start, query: match[1] };
 }
 
 function getLatexTriggerAtCursor(
@@ -46,6 +63,7 @@ export default function SmartMarkdownTextarea({
   macros,
   settings,
   diagnosticMode = 'markdown',
+  wikilinkCandidates,
   placeholder,
   className = '',
   style,
@@ -61,6 +79,7 @@ export default function SmartMarkdownTextarea({
   const taRef = textareaRefExternal ?? internalRef;
 
   const [completionTrigger, setCompletionTrigger] = useState<{
+    kind: 'latex' | 'wikilink';
     start: number;
     end: number;
     prefix: string;
@@ -68,9 +87,22 @@ export default function SmartMarkdownTextarea({
   const [selectedCompletionIdx, setSelectedCompletionIdx] = useState(0);
 
   const completions = useMemo<LatexCompletionItem[]>(() => {
-    if (!settings.latexAutocomplete || !completionTrigger) return [];
+    if (!completionTrigger) return [];
+    if (completionTrigger.kind === 'wikilink') {
+      if (!wikilinkCandidates || wikilinkCandidates.length === 0) return [];
+      const q = completionTrigger.prefix.trim().toLowerCase();
+      return wikilinkCandidates
+        .filter((c) => !q || c.title.toLowerCase().includes(q))
+        .slice(0, 12)
+        .map((c) => ({
+          command: c.title,
+          insertText: `[[${c.title}]]`,
+          description: c.subtitle ?? 'ノート',
+        }));
+    }
+    if (!settings.latexAutocomplete) return [];
     return getLatexCompletions(completionTrigger.prefix, macros);
-  }, [settings.latexAutocomplete, completionTrigger, macros]);
+  }, [settings.latexAutocomplete, completionTrigger, macros, wikilinkCandidates]);
 
   const diagnostics = useMemo(() => {
     if (!settings.showLintErrors) return [];
@@ -78,13 +110,33 @@ export default function SmartMarkdownTextarea({
   }, [settings.showLintErrors, value, macros, diagnosticMode]);
 
   const refreshCompletion = (nextValue: string, cursorPos: number) => {
+    // 1. Check Obsidian [[Wikilink]] trigger first
+    if (wikilinkCandidates && wikilinkCandidates.length > 0) {
+      const wikiTrig = getWikilinkTriggerAtCursor(nextValue, cursorPos);
+      if (wikiTrig) {
+        setCompletionTrigger({
+          kind: 'wikilink',
+          start: wikiTrig.start,
+          end: cursorPos,
+          prefix: wikiTrig.query,
+        });
+        setSelectedCompletionIdx(0);
+        return;
+      }
+    }
+    // 2. Check LaTeX \command trigger
     if (!settings.latexAutocomplete) {
       setCompletionTrigger(null);
       return;
     }
     const trig = getLatexTriggerAtCursor(nextValue, cursorPos);
     if (trig) {
-      setCompletionTrigger({ start: trig.start, end: cursorPos, prefix: trig.prefix });
+      setCompletionTrigger({
+        kind: 'latex',
+        start: trig.start,
+        end: cursorPos,
+        prefix: trig.prefix,
+      });
       setSelectedCompletionIdx(0);
     } else {
       setCompletionTrigger(null);
@@ -399,15 +451,21 @@ export default function SmartMarkdownTextarea({
           className={`relative z-10 w-full flex-1 resize-none bg-transparent font-mono text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none ${className}`}
         />
 
-        {/* LaTeX Autocomplete Popup */}
+        {/* LaTeX / Wikilink Autocomplete Popup */}
         {completions.length > 0 && completionTrigger && (
           <div
             role="listbox"
-            aria-label="LaTeX 補完候補"
+            aria-label={
+              completionTrigger.kind === 'wikilink'
+                ? 'ノートリンク補完候補'
+                : 'LaTeX 補完候補'
+            }
             className="absolute bottom-3 left-4 z-30 max-h-52 w-72 overflow-y-auto border border-[#CFC9BC] bg-white shadow-lg"
           >
             <div className="border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
-              LaTeX 補完（↑↓ 選択 / Enter・Tab 確定）
+              {completionTrigger.kind === 'wikilink'
+                ? 'リンク補完 [[...]]（↑↓ 選択 / Enter・Tab 確定）'
+                : 'LaTeX 補完（↑↓ 選択 / Enter・Tab 確定）'}
             </div>
             <ul>
               {completions.map((item, idx) => (

@@ -20,10 +20,13 @@ import type { ClaimItem, NodeItem, ProofStatus } from '@/types/shirube';
 import type { EditorSettings } from '@/lib/editorSettings';
 import { createImageAttachmentFromFile } from '@/lib/imageUtils';
 import { renderInlineMathText } from '@/lib/markdown';
+import type { WikilinkTarget } from '@/lib/wikilinks';
 import DiagramStudioModal from './DiagramStudioModal';
 import ImageGallery from './ImageGallery';
 import MarkdownPreview from './MarkdownPreview';
-import SmartMarkdownTextarea from './SmartMarkdownTextarea';
+import SmartMarkdownTextarea, {
+  type WikilinkCandidate,
+} from './SmartMarkdownTextarea';
 
 type PanelMode = 'read' | 'split' | 'write';
 
@@ -50,6 +53,10 @@ interface EvidencePanelProps {
   node: NodeItem;
   deckNotes?: DeckNoteLinkOption[];
   onSelectNode?: (nodeId: string) => void;
+  wikilinkCandidates?: WikilinkCandidate[];
+  backlinks?: WikilinkTarget[];
+  onWikilinkClick?: (targetName: string) => void;
+  onSelectBacklink?: (target: WikilinkTarget) => void;
   macros: Record<string, string>;
   editorSettings: EditorSettings;
   zoomPercent: number;
@@ -82,6 +89,10 @@ export default function EvidencePanel({
   node,
   deckNotes = [],
   onSelectNode,
+  wikilinkCandidates,
+  backlinks = [],
+  onWikilinkClick,
+  onSelectBacklink,
   macros,
   editorSettings,
   zoomPercent,
@@ -558,9 +569,10 @@ export default function EvidencePanel({
               onChange={(next) => onUpdateNode({ content: next })}
               macros={macros}
               settings={editorSettings}
+              wikilinkCandidates={wikilinkCandidates}
               onPasteImageFile={(file) => void handleAddImageFiles([file])}
               style={{ fontSize: `${(13 * zoomPercent) / 100}px` }}
-              placeholder="Markdown / LaTeX / 長文コードブロックを記述（画像は貼り付けや「画像・図」から無制限に追加可）..."
+              placeholder="Markdown / LaTeX / 長文コードブロックを記述（[[ で他ノートへリンク補完・画像は貼り付け可）..."
               className="px-4 py-4 leading-relaxed sm:px-6 sm:py-5"
             />
             {nodeImages.length > 0 && (
@@ -594,7 +606,11 @@ export default function EvidencePanel({
             {node.content.trim() || nodeImages.length > 0 ? (
               <div style={{ zoom: `${zoomPercent}%` }} className="space-y-5">
                 {node.content.trim() && (
-                  <MarkdownPreview markdown={node.content} macros={macros} />
+                  <MarkdownPreview
+                    markdown={node.content}
+                    macros={macros}
+                    onWikilinkClick={onWikilinkClick}
+                  />
                 )}
                 <ImageGallery images={nodeImages} />
               </div>
@@ -622,9 +638,10 @@ export default function EvidencePanel({
                 onChange={(next) => onUpdateNode({ content: next })}
                 macros={macros}
                 settings={editorSettings}
+                wikilinkCandidates={wikilinkCandidates}
                 onPasteImageFile={(file) => void handleAddImageFiles([file])}
                 style={{ fontSize: `${(12.5 * zoomPercent) / 100}px` }}
-                placeholder="Markdown + LaTeX + コード..."
+                placeholder="Markdown + LaTeX + コード（[[ でリンク補完）..."
                 className="px-4 py-3 leading-relaxed sm:px-6 sm:py-4"
               />
             </div>
@@ -635,7 +652,11 @@ export default function EvidencePanel({
               {node.content.trim() || nodeImages.length > 0 ? (
                 <div style={{ zoom: `${zoomPercent}%` }} className="space-y-4">
                   {node.content.trim() && (
-                    <MarkdownPreview markdown={node.content} macros={macros} />
+                    <MarkdownPreview
+                      markdown={node.content}
+                      macros={macros}
+                      onWikilinkClick={onWikilinkClick}
+                    />
                   )}
                   <ImageGallery
                     images={nodeImages}
@@ -658,6 +679,24 @@ export default function EvidencePanel({
                 <p className="text-xs text-[#9E9990]">プレビュー</p>
               )}
             </div>
+          </div>
+        )}
+        {/* Quiet Backlinks Bar (shown only when other notes in this document link here via [[...]]) */}
+        {backlinks.length > 0 && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[#E6E2D8] bg-[#FAF9F6] px-4 py-1.5 text-[11px] text-[#6E6A63] sm:px-6">
+            <span className="shrink-0 text-[10.5px] text-[#8F8A80]">
+              参照元 ({backlinks.length}):
+            </span>
+            {backlinks.map((bl) => (
+              <button
+                key={bl.id}
+                type="button"
+                onClick={() => onSelectBacklink?.(bl)}
+                className="border border-[#CFC9BC] bg-white px-2 py-0.5 text-[11px] text-[#2B4C7E] transition hover:border-[#2B4C7E] cursor-pointer"
+              >
+                {bl.title}
+              </button>
+            ))}
           </div>
         )}
       </div>

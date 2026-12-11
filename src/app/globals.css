@@ -187,4 +187,11 @@ body {
   padding: 0 0.22rem;
   border-radius: 2px;
   font-size: 0.94em;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.shirube-wikilink:hover {
+  background-color: rgba(43, 76, 126, 0.15);
+  border-bottom-style: solid;
 }
