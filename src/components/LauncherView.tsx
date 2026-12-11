@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  BookOpen,
   Cloud,
   Copy,
   FolderOpen,
@@ -147,6 +148,13 @@ export default function LauncherView({
           </h1>
 
           <div className="flex items-center gap-2">
+            <a
+              href="/guide/"
+              className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18]"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>使い方</span>
+            </a>
             <input
               ref={dirInputRef}
               type="file"

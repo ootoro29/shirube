@@ -7,6 +7,7 @@ import {
   ImagePlus,
   Maximize2,
   Minimize2,
+  Shapes,
   Sigma,
   Trash2,
   X,
@@ -15,6 +16,7 @@ import type { ClaimItem, NodeItem, ProofStatus } from '@/types/shirube';
 import type { EditorSettings } from '@/lib/editorSettings';
 import { createImageAttachmentFromFile } from '@/lib/imageUtils';
 import { renderInlineMathText } from '@/lib/markdown';
+import DiagramStudioModal from './DiagramStudioModal';
 import ImageGallery from './ImageGallery';
 import MarkdownPreview from './MarkdownPreview';
 import SmartMarkdownTextarea from './SmartMarkdownTextarea';
@@ -64,6 +66,7 @@ export default function EvidencePanel({
       : 'write'
   );
   const [codeLang, setCodeLang] = useState('python');
+  const [showDiagramStudio, setShowDiagramStudio] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -268,7 +271,16 @@ export default function EvidencePanel({
               className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
             >
               <ImagePlus className="h-3 w-3" />
-              <span>画像・図</span>
+              <span>画像</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDiagramStudio(true)}
+              title="Mermaid / SVG でプログラマブルに図形を作成して挿入"
+              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 text-[#2B4C7E] transition hover:border-[#2B4C7E] cursor-pointer"
+            >
+              <Shapes className="h-3 w-3" />
+              <span>図形作成</span>
             </button>
           </div>
         )}
@@ -384,6 +396,21 @@ export default function EvidencePanel({
           </div>
         )}
       </div>
+      {showDiagramStudio && (
+        <DiagramStudioModal
+          targetMode="note"
+          onInsertMarkdownBlock={(block) => {
+            if (mode === 'read') setMode('split');
+            insertAtCursor(block);
+          }}
+          onInsertSvgImage={(attachment) => {
+            onUpdateNode({
+              images: [...(node.images ?? []), attachment],
+            });
+          }}
+          onClose={() => setShowDiagramStudio(false)}
+        />
+      )}
     </aside>
   );
 }

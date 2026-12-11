@@ -559,6 +559,19 @@ export default function AgentChatPopup({
                   <code className="mt-1 block bg-white px-2 py-1 font-mono text-[10.5px] text-[#1B1A18] border border-[#E6E2D8]">
                     ./shirube.sh bridge
                   </code>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="text-[#6E6A63]">
+                      Web版では「直接API」タブも利用可
+                    </span>
+                    <a
+                      href="/guide/#agent-tips"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-[#2B4C7E] underline underline-offset-2"
+                    >
+                      接続Tips・ガイドを見る
+                    </a>
+                  </div>
                 </div>
               )}
             </div>

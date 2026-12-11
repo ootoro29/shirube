@@ -21,10 +21,12 @@ import {
   Package,
   Plus,
   Presentation,
+  Shapes,
   Share2,
   Sigma,
   SlidersHorizontal,
   Trash2,
+  BookOpen,
 } from 'lucide-react';
 import type {
   ClaimItem,
@@ -63,6 +65,7 @@ import AgentBridgeModal, { type LiveSyncState } from './AgentBridgeModal';
 import AgentChatPopup from './AgentChatPopup';
 import AttachDeckModal from './AttachDeckModal';
 import CodeBlockView from './CodeBlockView';
+import DiagramStudioModal from './DiagramStudioModal';
 import EditorSettingsModal from './EditorSettingsModal';
 import EvidencePanel from './EvidencePanel';
 import GroupNodesModal from './GroupNodesModal';
@@ -200,6 +203,7 @@ function ClaimRow({
   const [editingFormula, setEditingFormula] = useState(false);
   const [editingCode, setEditingCode] = useState(false);
   const [editingBullets, setEditingBullets] = useState(false);
+  const [showDiagramStudio, setShowDiagramStudio] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pinnedTray, setPinnedTray] = useState(false);
   const claimImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -569,9 +573,30 @@ function ClaimRow({
               className="inline-flex items-center gap-0.5 opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
             >
               <ImagePlus className="h-3 w-3" />
-              <span>画像・図</span>
+              <span>画像</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDiagramStudio(true)}
+              title="Mermaid / SVG でプログラマブルに図形を作成して添付"
+              className="inline-flex items-center gap-0.5 opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#2B4C7E] cursor-pointer"
+            >
+              <Shapes className="h-3 w-3" />
+              <span>図形作成</span>
             </button>
           </div>
+
+          {showDiagramStudio && (
+            <DiagramStudioModal
+              targetMode="claim"
+              onInsertSvgImage={(attachment) =>
+                onUpdate({
+                  images: [...claimImages, attachment],
+                })
+              }
+              onClose={() => setShowDiagramStudio(false)}
+            />
+          )}
 
           {/* Hover-Revealed Children Tray (Nodes & Sub-Decks) */}
           {showChildrenTray && (
@@ -1470,6 +1495,17 @@ export default function DocumentEditorView({
               <span className="hidden sm:inline">共有</span>
             </button>
           )}
+
+          <a
+            href="/guide/"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="導（Shirube）全機能の使い方ガイド・Web版Tips"
+            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18]"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">使い方</span>
+          </a>
 
           <div className="relative">
             <button

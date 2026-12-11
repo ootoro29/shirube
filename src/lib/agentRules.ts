@@ -116,7 +116,41 @@ title: ノートタイトル
 
 ---
 
-## 4. 編集後の自動検証（Shirube CLI が利用可能な場合）
+## 4. プログラマブル図形の作成と挿入（Mermaid / SVG）
+
+導（Shirube）は **Mermaid** と **インライン SVG** をネイティブ描画できます。画像ファイルを別途生成しなくても、コードとして直接図形を記述・編集できます。
+
+### ノート（\`nodes/*.node.md\`）内での記述
+1. **フローチャート・証明依存図・シーケンス図・状態遷移図** → \`\`\`mermaid コードブロックを使用：
+   \`\`\`mermaid
+   flowchart TD
+     A["前提"] --> B["補題"] --> C["主定理"]
+   \`\`\`
+2. **数学の座標・ベクトル・可換図式・幾何・精密ブロック図** → \`\`\`svg コードブロックを使用：
+   - 必ず \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="W" height="H">\` を明記してください。
+   - 配色は Shirube の紙とインク基調（背景 \`#FAF9F6\`、主線 \`#1B1A18\`、強調 \`#2B4C7E\` / \`#2C5E47\`、補助枠 \`#E6E2D8\`）を推奨します。
+   - セキュリティのため \`<script>\` や \`on*\` イベント属性は使用しないでください（自動サニタイズされます）。
+
+### 構成（\`deck.md\`）上での添付
+- トピックセンテンスへ図版を添える場合は、\`![図のキャプション](data:image/svg+xml;charset=utf-8,<URLエンコード済みSVG>)\` 形式で記述すると、構成画面およびスライド表示の両方に高精細に表示されます。
+
+---
+
+## 5. エージェントによる自動セットアップ＆ブリッジ連携の判断材料
+
+ユーザーから「Shirube の連携設定をして」「Web 版と繋ぎたい」等の依頼を受けた場合、エージェントは以下の情報をもとに環境を自動診断・セットアップできます。
+
+- **ローカル CLI 検出**: \`which agy claude codex gemini\`（Windows は \`where\`）で利用可能なエージェント CLI を判定します。
+- **ローカルブリッジサーバー**:
+  - 起動コマンド: \`./shirube.sh bridge --port 3001\`（Windows: \`shirube.bat bridge\` / OS共通: \`node scripts/agent-bridge.mjs --port 3001\`）
+  - Web 版（HTTPS）から安全に接続する場合は \`--token <任意の秘密文字列>\` を付与し、Shirube の「AIチャット → ⚙ → ローカル CLI ブリッジ」へ URL（\`http://localhost:3001\`）とトークンを設定するよう案内します。
+  - ヘルスチェック: \`GET http://localhost:3001/api/health\`（IPv4/IPv6 両対応・CORS / Private Network Access ヘッダー付与済み）
+  - チャット実行 API: \`POST http://localhost:3001/api/chat\`
+- **ローカル版アプリ起動**: \`./shirube.sh start\`（既定で高速静的サーバー \`:3000\` とブリッジ \`:3001\` を同時起動）
+
+---
+
+## 6. 編集後の自動検証（Shirube CLI が利用可能な場合）
 
 Shirube リポジトリの CLI（\`shirube.sh\` / \`node scripts/shirube.mjs\`）が使える環境では、編集後に以下で構造チェックや \`.shirube\` パッケージ化を自動実行できます。
 
@@ -134,7 +168,7 @@ Shirube リポジトリの CLI（\`shirube.sh\` / \`node scripts/shirube.mjs\`�
 
 ---
 
-## 5. エージェントの行動指針
+## 7. エージェントの行動指針
 
 - ユーザーから「ノートを補完して」「セクションを追加して」「証明を検証して」「整理して」等の依頼を受けたら、**このフォルダのファイルを直接読み書きして完結**させてください。
 - 既存の Frontmatter（\`type\`, \`title\`, \`shirube_schema\`）や他セクションの内容を意図せず消さないよう注意してください。
