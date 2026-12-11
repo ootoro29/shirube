@@ -150,13 +150,61 @@ function buildObsidianMocMarkdown(
   return `---\n${fm}\n---\n\n${lines.join('\n').trimEnd()}\n`;
 }
 
+function mergeAliasesFrontmatter(
+  existing: Record<string, unknown> | undefined,
+  title: string
+): Record<string, unknown> | undefined {
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return existing;
+  const current = existing?.aliases;
+  const arr = Array.isArray(current)
+    ? current.map((v) => String(v))
+    : typeof current === 'string' && current.trim()
+      ? [current.trim()]
+      : [];
+  const merged = Array.from(new Set([...arr, cleanTitle]));
+  return {
+    ...(existing ?? {}),
+    aliases: merged,
+  };
+}
+
+function withObsidianAliases(deck: DeckItem): DeckItem {
+  return {
+    ...deck,
+    extraFrontmatter: mergeAliasesFrontmatter(deck.extraFrontmatter, deck.title),
+    sections: deck.sections.map((sec) => ({
+      ...sec,
+      claims: sec.claims.map((claim) => ({
+        ...claim,
+        children: claim.children.map((ch) =>
+          ch.kind === 'node'
+            ? {
+                ...ch,
+                extraFrontmatter: mergeAliasesFrontmatter(
+                  ch.extraFrontmatter,
+                  ch.title
+                ),
+              }
+            : withObsidianAliases(ch)
+        ),
+      })),
+    })),
+  };
+}
+
 /**
  * Builds an Obsidian-ready file map containing the standard Shirube round-trip files
- * plus `00_INDEX.md` (Obsidian `[[wikilink]]` MOC for Graph View & Quick Switcher).
+ * (with `aliases: [title]` auto-injected so Obsidian Graph View resolves `[[日本語タイトル]]`
+ * directly to slugged `.node.md` files) plus `00_INDEX.md` (`[[wikilink]]` MOC).
  */
 export function buildObsidianFileMap(doc: ShirubeDocument): Map<string, string> {
-  const files = serializeDocumentToFileMap(doc);
-  const moc = buildObsidianMocMarkdown(doc, files);
+  const enrichedDoc: ShirubeDocument = {
+    ...doc,
+    root: withObsidianAliases(doc.root),
+  };
+  const files = serializeDocumentToFileMap(enrichedDoc);
+  const moc = buildObsidianMocMarkdown(enrichedDoc, files);
   files.set('00_INDEX.md', moc);
   return files;
 }

@@ -8,6 +8,7 @@ interface MarkdownPreviewProps {
   markdown: string;
   macros: Record<string, string>;
   className?: string;
+  onWikilinkClick?: (targetName: string) => void;
 }
 
 function detectDiagramLang(lang: string, rawText: string): 'mermaid' | 'svg' | null {
@@ -27,6 +28,7 @@ const MarkdownPreview = React.memo(function MarkdownPreview({
   markdown,
   macros,
   className = '',
+  onWikilinkClick,
 }: MarkdownPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -194,9 +196,22 @@ const MarkdownPreview = React.memo(function MarkdownPreview({
     };
   }, [html]);
 
+  const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onWikilinkClick) return;
+    const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('.shirube-wikilink');
+    if (!target) return;
+    const wikilinkTarget = target.dataset.wikilink;
+    if (wikilinkTarget) {
+      e.preventDefault();
+      e.stopPropagation();
+      onWikilinkClick(wikilinkTarget);
+    }
+  };
+
   return (
     <div
       ref={containerRef}
+      onClick={handleContainerClick}
       className={`shirube-prose ${className}`}
       dangerouslySetInnerHTML={dangerousHtml}
     />

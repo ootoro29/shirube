@@ -60,7 +60,17 @@ import {
   exportDocumentToFolderZip,
   exportDocumentToShirubePackage,
 } from '@/lib/documentCodec';
-import { exportDocumentToObsidianZip } from '@/lib/obsidian';
+import {
+  buildObsidianOpenUri,
+  exportDocumentToObsidianZip,
+  loadSavedObsidianVaultName,
+} from '@/lib/obsidian';
+import {
+  collectWikilinkTargets,
+  findBacklinksForNode,
+  resolveWikilinkTarget,
+  type WikilinkTarget,
+} from '@/lib/wikilinks';
 import { renderFormulaToHtml, renderInlineMathText } from '@/lib/markdown';
 import {
   cloneDeckWithFreshIds,
@@ -1139,6 +1149,68 @@ export default function DocumentEditorView({
       })),
     [currentDeckNotes]
   );
+
+  // All navigable Decks & Notes across the whole document for [[Wikilink]] autocomplete & click-to-jump
+  const allWikilinkTargets = useMemo(
+    () => collectWikilinkTargets(document.root),
+    [document.root]
+  );
+
+  const wikilinkCandidates = useMemo(
+    () =>
+      allWikilinkTargets.map((t) => ({
+        title: t.title,
+        subtitle: t.kind === 'deck' ? '構成' : t.sectionHeading ?? 'ノート',
+      })),
+    [allWikilinkTargets]
+  );
+
+  const activeNodeBacklinks = useMemo(() => {
+    if (!activeNodeContext) return [];
+    return findBacklinksForNode(
+      document.root,
+      activeNodeContext.node.id,
+      activeNodeContext.node.title
+    );
+  }, [document.root, activeNodeContext]);
+
+  const jumpToWikilinkTarget = (target: WikilinkTarget) => {
+    saveCurrentDeckScroll();
+    setDeckPath(target.deckPath);
+    if (target.kind === 'node' && target.nodeId) {
+      setSelectedNodeId(target.nodeId);
+      if (focusMode === 'scratchpad') {
+        setFocusMode('normal');
+      }
+      notify(`ノート「${target.title}」へ移動しました`);
+    } else {
+      setSelectedNodeId(null);
+      setFocusMode('normal');
+      notify(`構成「${target.title}」へ移動しました`);
+    }
+  };
+
+  const handleWikilinkClick = (targetName: string) => {
+    const hit = resolveWikilinkTarget(targetName, allWikilinkTargets);
+    if (hit) {
+      jumpToWikilinkTarget(hit);
+      return;
+    }
+    // External note not inside this Shirube document -> launch Obsidian via URI
+    const vaultName = loadSavedObsidianVaultName();
+    const uri = buildObsidianOpenUri(vaultName, targetName);
+    const a = window.document.createElement('a');
+    a.href = uri;
+    a.style.display = 'none';
+    window.document.body.appendChild(a);
+    a.click();
+    window.document.body.removeChild(a);
+    notify(
+      vaultName
+        ? `Obsidian (${vaultName}) で「${targetName}」を開きます`
+        : `Obsidian で「${targetName}」を開きます（Vault名は「フォルダ同期・共有 → Obsidian」で設定可）`
+    );
+  };
 
   // Bidirectional proportional scroll sync for the Scratchpad split view
   useEffect(() => {
@@ -2332,7 +2404,8 @@ export default function DocumentEditorView({
                   onChange={updateScratchpad}
                   macros={document.macros}
                   settings={editorSettings}
-                  placeholder="ここに勉強中のメモ・数式（$...$ / $$...$$）・疑問点・引用・Mermaid図などを自由に書き留められます..."
+                  wikilinkCandidates={wikilinkCandidates}
+                  placeholder="ここに勉強中のメモ・数式（$...$ / $$...$$）・疑問点・[[ノートリンク]]・Mermaid図などを自由に書き留められます..."
                   className="min-h-0 flex-1 resize-none border-0 bg-transparent text-sm leading-relaxed focus:outline-none"
                 />
               </div>
@@ -2345,6 +2418,7 @@ export default function DocumentEditorView({
                   <MarkdownPreview
                     markdown={document.scratchpad}
                     macros={document.macros}
+                    onWikilinkClick={handleWikilinkClick}
                   />
                 ) : (
                   <p className="text-xs text-[#8F8A80]">
@@ -2400,6 +2474,10 @@ export default function DocumentEditorView({
                   node={activeNodeContext.node}
                   deckNotes={deckNoteLinks}
                   onSelectNode={(id) => setSelectedNodeId(id)}
+                  wikilinkCandidates={wikilinkCandidates}
+                  backlinks={activeNodeBacklinks}
+                  onWikilinkClick={handleWikilinkClick}
+                  onSelectBacklink={jumpToWikilinkTarget}
                   macros={document.macros}
                   editorSettings={editorSettings}
                   zoomPercent={zoomPercent}
@@ -2755,6 +2833,10 @@ export default function DocumentEditorView({
                 node={activeNodeContext.node}
                 deckNotes={deckNoteLinks}
                 onSelectNode={(id) => setSelectedNodeId(id)}
+                wikilinkCandidates={wikilinkCandidates}
+                backlinks={activeNodeBacklinks}
+                onWikilinkClick={handleWikilinkClick}
+                onSelectBacklink={jumpToWikilinkTarget}
                 macros={document.macros}
                 editorSettings={editorSettings}
                 zoomPercent={zoomPercent}
