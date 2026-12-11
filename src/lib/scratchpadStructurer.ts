@@ -64,6 +64,9 @@ export function convertMarkdownMemoToSections(
 
   for (const line of lines) {
     const trimmed = line.trim();
+    if (!inCode && !inMath && /^<!--.*-->$/.test(trimmed)) {
+      continue;
+    }
     if (trimmed.startsWith('```')) {
       inCode = !inCode;
       if (currentClaim) currentClaim.bodyLines.push(line);
@@ -108,10 +111,11 @@ export function convertMarkdownMemoToSections(
   let totalClaims = 0;
   let totalNotes = 0;
 
-  const finalizeClaimBucket = (bucket: RawClaimBucket): ClaimItem => {
+  const finalizeClaimBucket = (bucket: RawClaimBucket): ClaimItem | null => {
     let keyFormula = '';
     let keyCode: { language: string; code: string } | undefined;
     const noteLines: string[] = [];
+    let seenNoteSubheading = false;
 
     let idx = 0;
     const body = bucket.bodyLines;
@@ -119,10 +123,18 @@ export function convertMarkdownMemoToSections(
       const line = body[idx];
       const trimmed = line.trim();
 
-      // 1. Extract first display math block as keyFormula
+      if (/^###+\s+/.test(trimmed)) {
+        seenNoteSubheading = true;
+      }
+
+      // 1. Extract first display math block as keyFormula.
+      // If it appears AFTER a `###` note subheading (e.g. appended via `+ $$ メモへ`
+      // right after `+ メモへ`), keep it in the note body as well so it is never lost.
       if (!keyFormula && trimmed.startsWith('$$')) {
+        const startIdx = idx;
         if (trimmed.endsWith('$$') && trimmed.length > 4) {
           keyFormula = trimmed.slice(2, -2).trim();
+          if (seenNoteSubheading) noteLines.push(line);
           idx++;
           continue;
         }
@@ -145,6 +157,11 @@ export function convertMarkdownMemoToSections(
           idx++;
         }
         keyFormula = mathLines.join('\n').trim();
+        if (seenNoteSubheading) {
+          for (let k = startIdx; k < idx; k++) {
+            noteLines.push(body[k]);
+          }
+        }
         continue;
       }
 
@@ -175,7 +192,20 @@ export function convertMarkdownMemoToSections(
       idx++;
     }
 
-    const noteContent = noteLines.join('\n').trim();
+    // Drop placeholder-only lines like bare "-" or "•"
+    const cleanedNoteLines = noteLines.filter((l) => !/^\s*[-*•]\s*$/.test(l));
+    const noteContent = cleanedNoteLines.join('\n').trim();
+
+    // Skip empty template placeholder claims like `## 要点・メモ\n- `
+    if (
+      !keyFormula &&
+      !keyCode &&
+      !noteContent &&
+      /^(?:要点・メモ|メモ|TODO)$/i.test(bucket.topicSentence.trim())
+    ) {
+      return null;
+    }
+
     const children: NodeItem[] = [];
     if (noteContent) {
       const firstSubHeading = noteContent.match(/^###+\s+(.+)$/m)?.[1]?.trim();
@@ -239,18 +269,18 @@ export function convertMarkdownMemoToSections(
               blockLines.find((l) => l.trim() && !l.trim().startsWith('```') && !l.trim().startsWith('$$'))
                 ?.replace(/^[-*•#]+\s*/, '')
                 .trim() || sec.heading;
-            claims.push(
-              finalizeClaimBucket({
-                topicSentence: firstLine.slice(0, 80),
-                bodyLines: blockLines,
-              })
-            );
+            const finalized = finalizeClaimBucket({
+              topicSentence: firstLine.slice(0, 80),
+              bodyLines: blockLines,
+            });
+            if (finalized) claims.push(finalized);
           }
         }
       }
 
       for (const bucket of sec.claims) {
-        claims.push(finalizeClaimBucket(bucket));
+        const finalized = finalizeClaimBucket(bucket);
+        if (finalized) claims.push(finalized);
       }
 
       if (claims.length === 0) return null;

@@ -26,7 +26,9 @@ import {
 } from '@/lib/citations';
 import { convertMarkdownMemoToSections } from '@/lib/scratchpadStructurer';
 import {
+  formatParagraphForMemo,
   parsePlainTextToStructuredPaper,
+  sanitizeLatexForKatex,
   splitParagraphWriting,
 } from '@/lib/paperReader';
 
@@ -316,4 +318,56 @@ test('paperReader splits academic paragraphs into topic sentence + supporting te
     'Deep learning models require structured priors.'
   );
   assert.ok(paper.rawMarkdown.includes('# 1 Introduction'));
+});
+
+test('dogfooding regressions: post-note $$ formula preservation, unique note titles, LaTeXML array sanitization, and PDF heading guard', () => {
+  // 1. LaTeXML \begin{array}[]{c} -> KaTeX-safe \begin{array}{c}
+  assert.equal(
+    sanitizeLatexForKatex('\\begin{array}[]{c} a \\\\ b \\end{array}'),
+    '\\begin{array}{c} a \\\\ b \\end{array}'
+  );
+
+  // 2. Acronyms like N.V.S. and lowercase continuations must not trigger false splits
+  const nvs = splitParagraphWriting(
+    'We analyze both sparsity and the N.V.S. property. While restrictive, this guarantees stability.'
+  );
+  assert.equal(nvs.topicSentence, 'We analyze both sparsity and the N.V.S. property.');
+  assert.equal(nvs.supportingText, 'While restrictive, this guarantees stability.');
+
+  // 3. Unique note heading + preserving $$ appended right after `+ メモへ`
+  const paraMemo = formatParagraphForMemo({
+    id: 'p1',
+    topicSentence: 'We compute the dot products of the query with all keys.',
+    supportingText: 'Then we apply a softmax function to obtain weights.',
+    fullText: 'We compute the dot products of the query with all keys. Then we apply a softmax function to obtain weights.',
+  });
+  const eqMemo = formatParagraphForMemo({
+    id: 'eq1',
+    kind: 'equation',
+    mathLatex: '\\mathrm{Attention}(Q,K,V) = \\mathrm{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V',
+    topicSentence: '',
+    supportingText: '',
+    fullText: '',
+  });
+  const combinedMemo = `<!-- meta comment -->\n\n## 要点・メモ\n- \n\n# 3.2.1 Scaled Dot-Product Attention\n\n${paraMemo}\n\n${eqMemo}`;
+  const { sections } = convertMarkdownMemoToSections(combinedMemo);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].heading, '3.2.1 Scaled Dot-Product Attention');
+  assert.equal(sections[0].claims.length, 1);
+  assert.ok(sections[0].claims[0].keyFormula.includes('\\mathrm{Attention}(Q,K,V)'));
+  const child = sections[0].claims[0].children[0];
+  assert.equal(child.kind, 'node');
+  if (child.kind === 'node') {
+    assert.ok(child.title.startsWith('原文メモ: We compute'));
+    assert.ok(child.content.includes('\\mathrm{Attention}(Q,K,V)'));
+  }
+
+  // 4. PDF decimal figure labels like "0.3 SparsedAutoEncoder" must not become section headings
+  const pdfParsed = parsePlainTextToStructuredPaper(
+    '0.3 SparsedAutoEncoder ML-CSC\n\nThis paragraph belongs to intro and not a fake 0.3 section.',
+    'Test PDF',
+    'pdf'
+  );
+  assert.equal(pdfParsed.sections.length, 1);
+  assert.equal(pdfParsed.sections[0].heading, '概要・導入');
 });
