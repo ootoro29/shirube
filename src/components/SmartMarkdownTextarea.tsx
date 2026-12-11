@@ -14,6 +14,12 @@ export interface WikilinkCandidate {
   subtitle?: string;
 }
 
+export interface CitationCandidate {
+  citeKey: string;
+  title: string;
+  subtitle?: string;
+}
+
 interface SmartMarkdownTextareaProps {
   value: string;
   onChange: (next: string) => void;
@@ -21,6 +27,7 @@ interface SmartMarkdownTextareaProps {
   settings: EditorSettings;
   diagnosticMode?: 'markdown' | 'formula';
   wikilinkCandidates?: WikilinkCandidate[];
+  citationCandidates?: CitationCandidate[];
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -38,6 +45,17 @@ function getWikilinkTriggerAtCursor(
 ): { start: number; query: string } | null {
   const before = value.slice(0, cursorPos);
   const match = before.match(/\[\[([^\]\n|]*)$/);
+  if (!match) return null;
+  const start = cursorPos - match[0].length;
+  return { start, query: match[1] };
+}
+
+function getCitationTriggerAtCursor(
+  value: string,
+  cursorPos: number
+): { start: number; query: string } | null {
+  const before = value.slice(0, cursorPos);
+  const match = before.match(/\[@([^\s\]\n]*)$/);
   if (!match) return null;
   const start = cursorPos - match[0].length;
   return { start, query: match[1] };
@@ -64,6 +82,7 @@ export default function SmartMarkdownTextarea({
   settings,
   diagnosticMode = 'markdown',
   wikilinkCandidates,
+  citationCandidates,
   placeholder,
   className = '',
   style,
@@ -79,7 +98,7 @@ export default function SmartMarkdownTextarea({
   const taRef = textareaRefExternal ?? internalRef;
 
   const [completionTrigger, setCompletionTrigger] = useState<{
-    kind: 'latex' | 'wikilink';
+    kind: 'latex' | 'wikilink' | 'citation';
     start: number;
     end: number;
     prefix: string;
@@ -88,6 +107,23 @@ export default function SmartMarkdownTextarea({
 
   const completions = useMemo<LatexCompletionItem[]>(() => {
     if (!completionTrigger) return [];
+    if (completionTrigger.kind === 'citation') {
+      if (!citationCandidates || citationCandidates.length === 0) return [];
+      const q = completionTrigger.prefix.trim().toLowerCase();
+      return citationCandidates
+        .filter(
+          (c) =>
+            !q ||
+            c.citeKey.toLowerCase().includes(q) ||
+            c.title.toLowerCase().includes(q)
+        )
+        .slice(0, 12)
+        .map((c) => ({
+          command: `@${c.citeKey}`,
+          insertText: `[@${c.citeKey}]`,
+          description: c.title,
+        }));
+    }
     if (completionTrigger.kind === 'wikilink') {
       if (!wikilinkCandidates || wikilinkCandidates.length === 0) return [];
       const q = completionTrigger.prefix.trim().toLowerCase();
@@ -102,7 +138,13 @@ export default function SmartMarkdownTextarea({
     }
     if (!settings.latexAutocomplete) return [];
     return getLatexCompletions(completionTrigger.prefix, macros);
-  }, [settings.latexAutocomplete, completionTrigger, macros, wikilinkCandidates]);
+  }, [
+    settings.latexAutocomplete,
+    completionTrigger,
+    macros,
+    wikilinkCandidates,
+    citationCandidates,
+  ]);
 
   const diagnostics = useMemo(() => {
     if (!settings.showLintErrors) return [];
@@ -110,7 +152,21 @@ export default function SmartMarkdownTextarea({
   }, [settings.showLintErrors, value, macros, diagnosticMode]);
 
   const refreshCompletion = (nextValue: string, cursorPos: number) => {
-    // 1. Check Obsidian [[Wikilink]] trigger first
+    // 1. Check Pandoc/Obsidian [@citeKey] trigger
+    if (citationCandidates && citationCandidates.length > 0) {
+      const citeTrig = getCitationTriggerAtCursor(nextValue, cursorPos);
+      if (citeTrig) {
+        setCompletionTrigger({
+          kind: 'citation',
+          start: citeTrig.start,
+          end: cursorPos,
+          prefix: citeTrig.query,
+        });
+        setSelectedCompletionIdx(0);
+        return;
+      }
+    }
+    // 2. Check Obsidian [[Wikilink]] trigger
     if (wikilinkCandidates && wikilinkCandidates.length > 0) {
       const wikiTrig = getWikilinkTriggerAtCursor(nextValue, cursorPos);
       if (wikiTrig) {
@@ -456,16 +512,20 @@ export default function SmartMarkdownTextarea({
           <div
             role="listbox"
             aria-label={
-              completionTrigger.kind === 'wikilink'
-                ? 'ノートリンク補完候補'
-                : 'LaTeX 補完候補'
+              completionTrigger.kind === 'citation'
+                ? '文献引用補完候補'
+                : completionTrigger.kind === 'wikilink'
+                  ? 'ノートリンク補完候補'
+                  : 'LaTeX 補完候補'
             }
             className="absolute bottom-3 left-4 z-30 max-h-52 w-72 overflow-y-auto border border-[#CFC9BC] bg-white shadow-lg"
           >
             <div className="border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
-              {completionTrigger.kind === 'wikilink'
-                ? 'リンク補完 [[...]]（↑↓ 選択 / Enter・Tab 確定）'
-                : 'LaTeX 補完（↑↓ 選択 / Enter・Tab 確定）'}
+              {completionTrigger.kind === 'citation'
+                ? '文献引用補完 [@...]（↑↓ 選択 / Enter・Tab 確定）'
+                : completionTrigger.kind === 'wikilink'
+                  ? 'リンク補完 [[...]]（↑↓ 選択 / Enter・Tab 確定）'
+                  : 'LaTeX 補完（↑↓ 選択 / Enter・Tab 確定）'}
             </div>
             <ul>
               {completions.map((item, idx) => (

@@ -195,3 +195,21 @@ body {
   background-color: rgba(43, 76, 126, 0.15);
   border-bottom-style: solid;
 }
+
+/* Pandoc / Obsidian [@citeKey] inline citation badge */
+.shirube-citation {
+  display: inline;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  color: var(--accent-verified);
+  background-color: rgba(44, 94, 71, 0.08);
+  border: 1px solid rgba(44, 94, 71, 0.25);
+  padding: 0 0.28rem;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.shirube-citation:hover {
+  background-color: rgba(44, 94, 71, 0.16);
+}

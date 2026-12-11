@@ -9,6 +9,7 @@ interface MarkdownPreviewProps {
   macros: Record<string, string>;
   className?: string;
   onWikilinkClick?: (targetName: string) => void;
+  onCitationClick?: (citeKey: string) => void;
 }
 
 function detectDiagramLang(lang: string, rawText: string): 'mermaid' | 'svg' | null {
@@ -29,6 +30,7 @@ const MarkdownPreview = React.memo(function MarkdownPreview({
   macros,
   className = '',
   onWikilinkClick,
+  onCitationClick,
 }: MarkdownPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -197,14 +199,24 @@ const MarkdownPreview = React.memo(function MarkdownPreview({
   }, [html]);
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!onWikilinkClick) return;
-    const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('.shirube-wikilink');
-    if (!target) return;
-    const wikilinkTarget = target.dataset.wikilink;
-    if (wikilinkTarget) {
-      e.preventDefault();
-      e.stopPropagation();
-      onWikilinkClick(wikilinkTarget);
+    const el = e.target as HTMLElement | null;
+    if (!el) return;
+    if (onWikilinkClick) {
+      const target = el.closest<HTMLElement>('.shirube-wikilink');
+      if (target?.dataset.wikilink) {
+        e.preventDefault();
+        e.stopPropagation();
+        onWikilinkClick(target.dataset.wikilink);
+        return;
+      }
+    }
+    if (onCitationClick) {
+      const cite = el.closest<HTMLElement>('.shirube-citation');
+      if (cite?.dataset.citekey) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCitationClick(cite.dataset.citekey);
+      }
     }
   };
 

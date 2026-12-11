@@ -65,12 +65,12 @@ function normalizeDisplayMathBlocks(markdown: string): string {
 }
 
 /**
- * Transforms Obsidian `[[Target]]` / `[[Target|Alias]]` wikilinks in rendered HTML
- * (skipping `<pre>`, `<code>`, and `<span class="katex">` blocks) into styled spans.
+ * Transforms Obsidian `[[Target]]` / `[[Target|Alias]]` wikilinks and Pandoc/Obsidian
+ * `[@citeKey]` citations in rendered HTML (skipping `<pre>` and `<code>` blocks).
  */
 function renderObsidianWikilinksInHtml(html: string): string {
-  if (!html.includes('[[')) return html;
-  // Split out tags so we only replace inside text nodes, tracking code/pre/katex depth
+  if (!html.includes('[[') && !html.includes('[@')) return html;
+  // Split out tags so we only replace inside text nodes, tracking code/pre depth
   const parts = html.split(/(<[^>]+>)/g);
   let skipDepth = 0;
   for (let i = 0; i < parts.length; i++) {
@@ -83,12 +83,22 @@ function renderObsidianWikilinksInHtml(html: string): string {
       }
       continue;
     }
-    if (skipDepth > 0 || !part.includes('[[')) continue;
-    parts[i] = part.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_, target: string, alias?: string) => {
-      const label = (alias ?? target).trim();
-      const safeTarget = target.trim().replace(/"/g, '&quot;');
-      return `<span class="shirube-wikilink" data-wikilink="${safeTarget}" title="Obsidian リンク: ${safeTarget}">${label}</span>`;
-    });
+    if (skipDepth > 0) continue;
+    let next = part;
+    if (next.includes('[[')) {
+      next = next.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_, target: string, alias?: string) => {
+        const label = (alias ?? target).trim();
+        const safeTarget = target.trim().replace(/"/g, '&quot;');
+        return `<span class="shirube-wikilink" data-wikilink="${safeTarget}" title="Obsidian リンク: ${safeTarget}">${label}</span>`;
+      });
+    }
+    if (next.includes('[@')) {
+      next = next.replace(/\[@([a-zA-Z0-9_.:-]+)\]/g, (_, citeKey: string) => {
+        const safeKey = citeKey.trim().replace(/"/g, '&quot;');
+        return `<span class="shirube-citation" data-citekey="${safeKey}" title="参考文献: @${safeKey}">[@${safeKey}]</span>`;
+      });
+    }
+    parts[i] = next;
   }
   return parts.join('');
 }

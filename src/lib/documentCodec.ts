@@ -5,10 +5,15 @@ import type {
   DeckItem,
   DeckSection,
   NodeItem,
+  PaperReference,
   ProofStatus,
   ShirubeDocument,
   TreeChild,
 } from '@/types/shirube';
+import {
+  parseBibtexEntries,
+  serializeReferencesToBibtex,
+} from './citations';
 import { DEFAULT_MACROS } from './demo';
 import { generateSlugId, generateWorkspaceId, todayIsoDate } from './slug';
 import { makeId } from './tree';
@@ -186,6 +191,10 @@ function writeDeckFolderToZip(folder: JSZip, deck: DeckItem, isRoot = false): vo
 export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, string> {
   const files = new Map<string, string>();
   files.set('_macros.json', JSON.stringify(doc.macros, null, 2) + '\n');
+  if (doc.references && doc.references.length > 0) {
+    files.set('_references.json', JSON.stringify(doc.references, null, 2) + '\n');
+    files.set('references.bib', serializeReferencesToBibtex(doc.references));
+  }
 
   const writeDeck = (prefix: string, deck: DeckItem, isRoot: boolean) => {
     const fmObj: Record<string, unknown> = {
@@ -696,6 +705,7 @@ export async function importDocumentFromZip(file: File): Promise<ShirubeDocument
  */
 export function buildDocumentFromFileMap(fileMap: Map<string, string>): ShirubeDocument {
   let macros: Record<string, string> = { ...DEFAULT_MACROS };
+  let references: PaperReference[] | undefined;
 
   for (const [path, text] of fileMap.entries()) {
     if (path === '_macros.json' || path.endsWith('/_macros.json')) {
@@ -711,6 +721,21 @@ export function buildDocumentFromFileMap(fileMap: Map<string, string>): ShirubeD
       } catch {
         // Keep default macros
       }
+    } else if (path === '_references.json' || path.endsWith('/_references.json')) {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          references = parsed as PaperReference[];
+        }
+      } catch {
+        // ignore invalid _references.json
+      }
+    } else if (
+      !references &&
+      (path === 'references.bib' || path.endsWith('/references.bib'))
+    ) {
+      const parsedBib = parseBibtexEntries(text);
+      if (parsedBib.length > 0) references = parsedBib;
     }
   }
 
@@ -728,6 +753,7 @@ export function buildDocumentFromFileMap(fileMap: Map<string, string>): ShirubeD
     isDemo: false,
     updatedAt: new Date().toISOString(),
     macros,
+    ...(references ? { references } : {}),
     root: rootDeck,
   };
 }

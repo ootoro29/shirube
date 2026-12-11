@@ -25,6 +25,7 @@ import DiagramStudioModal from './DiagramStudioModal';
 import ImageGallery from './ImageGallery';
 import MarkdownPreview from './MarkdownPreview';
 import SmartMarkdownTextarea, {
+  type CitationCandidate,
   type WikilinkCandidate,
 } from './SmartMarkdownTextarea';
 
@@ -54,8 +55,10 @@ interface EvidencePanelProps {
   deckNotes?: DeckNoteLinkOption[];
   onSelectNode?: (nodeId: string) => void;
   wikilinkCandidates?: WikilinkCandidate[];
+  citationCandidates?: CitationCandidate[];
   backlinks?: WikilinkTarget[];
   onWikilinkClick?: (targetName: string) => void;
+  onCitationClick?: (citeKey: string) => void;
   onSelectBacklink?: (target: WikilinkTarget) => void;
   macros: Record<string, string>;
   editorSettings: EditorSettings;
@@ -90,8 +93,10 @@ export default function EvidencePanel({
   deckNotes = [],
   onSelectNode,
   wikilinkCandidates,
+  citationCandidates,
   backlinks = [],
   onWikilinkClick,
+  onCitationClick,
   onSelectBacklink,
   macros,
   editorSettings,
@@ -570,6 +575,7 @@ export default function EvidencePanel({
               macros={macros}
               settings={editorSettings}
               wikilinkCandidates={wikilinkCandidates}
+              citationCandidates={citationCandidates}
               onPasteImageFile={(file) => void handleAddImageFiles([file])}
               style={{ fontSize: `${(13 * zoomPercent) / 100}px` }}
               placeholder="Markdown / LaTeX / 長文コードブロックを記述（[[ で他ノートへリンク補完・画像は貼り付け可）..."
@@ -610,6 +616,7 @@ export default function EvidencePanel({
                     markdown={node.content}
                     macros={macros}
                     onWikilinkClick={onWikilinkClick}
+                    onCitationClick={onCitationClick}
                   />
                 )}
                 <ImageGallery images={nodeImages} />
@@ -639,6 +646,7 @@ export default function EvidencePanel({
                 macros={macros}
                 settings={editorSettings}
                 wikilinkCandidates={wikilinkCandidates}
+              citationCandidates={citationCandidates}
                 onPasteImageFile={(file) => void handleAddImageFiles([file])}
                 style={{ fontSize: `${(12.5 * zoomPercent) / 100}px` }}
                 placeholder="Markdown + LaTeX + コード（[[ でリンク補完）..."
@@ -656,6 +664,7 @@ export default function EvidencePanel({
                       markdown={node.content}
                       macros={macros}
                       onWikilinkClick={onWikilinkClick}
+                    onCitationClick={onCitationClick}
                     />
                   )}
                   <ImageGallery

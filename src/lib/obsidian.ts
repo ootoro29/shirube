@@ -7,6 +7,7 @@ import type {
   NodeItem,
   ShirubeDocument,
 } from '@/types/shirube';
+import { formatMarkdownBibliographyLine } from './citations';
 import { DEFAULT_MACROS } from './demo';
 import {
   buildDocumentFromFileMap,
@@ -156,6 +157,15 @@ function buildObsidianMocMarkdown(
   };
 
   renderDeckLinks(deck, 0);
+
+  if (doc.references && doc.references.length > 0) {
+    lines.push('## 参考文献（BibTeX: `references.bib`）');
+    lines.push('');
+    for (const ref of doc.references) {
+      lines.push(formatMarkdownBibliographyLine(ref));
+    }
+    lines.push('');
+  }
 
   return `---\n${fm}\n---\n\n${lines.join('\n').trimEnd()}\n`;
 }
