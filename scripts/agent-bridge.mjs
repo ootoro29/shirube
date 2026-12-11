@@ -2,9 +2,13 @@
 /**
  * 導（Shirube）Local Coding Agent Bridge Server
  *
- * Bridges the Shirube web/local editor (including HTTPS Web deployments via PNA/CORS)
- * with locally installed coding agent CLIs (Claude Code, OpenAI Codex CLI, Gemini CLI,
- * or a user-configured custom CLI command).
+ * Bridges the Shirube web/local editor (including HTTPS Web deployments via PNA/CORS
+ * and Windows browsers accessing WSL2) with locally installed coding agent CLIs:
+ *   - Antigravity CLI (`agy`)
+ *   - Claude Code (`claude`, using your logged-in Pro/Max subscription)
+ *   - OpenAI Codex CLI (`codex`)
+ *   - Gemini CLI (`gemini`)
+ *   - Custom CLI command
  *
  * Usage:
  *   node scripts/agent-bridge.mjs [--port 3001] [--token <secret>]
@@ -28,6 +32,9 @@ const IGNORED_FILES = new Set([
   '.DS_Store',
 ]);
 
+let cachedAgyModels = null;
+let agyModelsFetchInFlight = false;
+
 function readVersion() {
   try {
     return JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version || '1.0.0';
@@ -44,21 +51,89 @@ function checkCliInstalled(cmd) {
   return probe.status === 0 && probe.stdout.trim().length > 0;
 }
 
+function readClaudeDefaultModel() {
+  try {
+    const p = path.join(os.homedir(), '.claude', 'settings.json');
+    if (!fs.existsSync(p)) return null;
+    const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return typeof data?.model === 'string' && data.model.trim()
+      ? data.model.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function warmUpAgyModels() {
+  if (agyModelsFetchInFlight || !checkCliInstalled('agy')) return;
+  agyModelsFetchInFlight = true;
+  const child = spawn('agy', ['models'], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    shell: isWin,
+  });
+  let out = '';
+  const timer = setTimeout(() => {
+    child.kill('SIGTERM');
+  }, 15_000);
+
+  child.stdout.on('data', (chunk) => {
+    out += chunk.toString();
+  });
+  child.on('close', () => {
+    clearTimeout(timer);
+    agyModelsFetchInFlight = false;
+    const models = [];
+    for (const line of out.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('Fetching ')) continue;
+      const parts = trimmed.split('\t');
+      const id = parts[0]?.trim();
+      if (id && !id.includes(' ')) {
+        models.push(id);
+      }
+    }
+    if (models.length > 0) {
+      cachedAgyModels = models;
+    }
+  });
+  child.on('error', () => {
+    clearTimeout(timer);
+    agyModelsFetchInFlight = false;
+  });
+}
+
 function detectAgents() {
+  const claudeDefault = readClaudeDefaultModel();
+  const agyInstalled = checkCliInstalled('agy');
+  if (agyInstalled && !cachedAgyModels) {
+    warmUpAgyModels();
+  }
+
   return [
+    {
+      id: 'agy',
+      name: 'Antigravity',
+      command: 'agy',
+      installed: agyInstalled,
+      defaultModel: null,
+      hint: 'Antigravity CLI (agy)',
+      models: cachedAgyModels ?? [],
+    },
     {
       id: 'claude',
       name: 'Claude Code',
       command: 'claude',
       installed: checkCliInstalled('claude'),
-      hint: 'npm i -g @anthropic-ai/claude-code',
-      models: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
+      defaultModel: claudeDefault,
+      hint: 'ログイン済み Pro/Max 契約の claude CLI',
+      models: ['sonnet', 'opus', 'haiku'],
     },
     {
       id: 'codex',
       name: 'OpenAI Codex CLI',
       command: 'codex',
       installed: checkCliInstalled('codex'),
+      defaultModel: null,
       hint: 'npm i -g @openai/codex',
       models: ['gpt-5-codex', 'o4-mini', 'o3'],
     },
@@ -67,6 +142,7 @@ function detectAgents() {
       name: 'Gemini CLI',
       command: 'gemini',
       installed: checkCliInstalled('gemini'),
+      defaultModel: null,
       hint: 'npm i -g @google/gemini-cli',
       models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
     },
@@ -106,7 +182,6 @@ function readWorkspaceFiles(rootDir) {
 function syncFilesToWorkspace(rootDir, files, rulesContent) {
   fs.mkdirSync(rootDir, { recursive: true });
 
-  // Remove stale doc files that were deleted in Shirube
   const existing = readWorkspaceFiles(rootDir);
   for (const rel of Object.keys(existing)) {
     if (!(rel in files)) {
@@ -119,7 +194,6 @@ function syncFilesToWorkspace(rootDir, files, rulesContent) {
     }
   }
 
-  // Write current Shirube files
   for (const [rel, content] of Object.entries(files)) {
     const normalized = rel.replace(/^\/+/, '');
     if (normalized.includes('..')) continue;
@@ -128,7 +202,6 @@ function syncFilesToWorkspace(rootDir, files, rulesContent) {
     fs.writeFileSync(dest, String(content), 'utf8');
   }
 
-  // Ensure AGENTS.md and CLAUDE.md exist for the coding agent
   if (rulesContent && typeof rulesContent === 'string') {
     fs.writeFileSync(path.join(rootDir, 'AGENTS.md'), rulesContent, 'utf8');
     fs.writeFileSync(path.join(rootDir, 'CLAUDE.md'), rulesContent, 'utf8');
@@ -197,6 +270,34 @@ async function runAgentInWorkspace({
 }) {
   const cleanModel = typeof model === 'string' ? model.trim() : '';
 
+  if (agent === 'agy') {
+    const args = ['-p', prompt, '--mode', 'accept-edits', '--output-format', 'json'];
+    if (cleanModel) {
+      args.push('--model', cleanModel);
+    }
+    if (sessionId) {
+      args.push('--resume', sessionId);
+    }
+    const res = await runCommandAsync('agy', args, { cwd: workspaceDir });
+    if (res.code !== 0 && !res.stdout.trim()) {
+      throw new Error(res.stderr.trim() || `agy が終了コード ${res.code} で失敗しました`);
+    }
+    try {
+      const parsed = JSON.parse(res.stdout.trim());
+      return {
+        reply: parsed.result || parsed.text || parsed.response || res.stdout.trim(),
+        sessionId: parsed.conversation_id || parsed.session_id || sessionId || null,
+        usedModel: parsed.model || cleanModel || null,
+      };
+    } catch {
+      return {
+        reply: res.stdout.trim() || res.stderr.trim(),
+        sessionId: sessionId || null,
+        usedModel: cleanModel || null,
+      };
+    }
+  }
+
   if (agent === 'claude') {
     const args = [
       '-p',
@@ -218,12 +319,21 @@ async function runAgentInWorkspace({
     }
     try {
       const parsed = JSON.parse(res.stdout.trim());
+      const modelKeys =
+        parsed.modelUsage && typeof parsed.modelUsage === 'object'
+          ? Object.keys(parsed.modelUsage)
+          : [];
       return {
         reply: parsed.result || parsed.text || res.stdout.trim(),
         sessionId: parsed.session_id || sessionId || null,
+        usedModel: modelKeys[0] || parsed.model || cleanModel || readClaudeDefaultModel(),
       };
     } catch {
-      return { reply: res.stdout.trim() || res.stderr.trim(), sessionId: sessionId || null };
+      return {
+        reply: res.stdout.trim() || res.stderr.trim(),
+        sessionId: sessionId || null,
+        usedModel: cleanModel || readClaudeDefaultModel(),
+      };
     }
   }
 
@@ -238,6 +348,7 @@ async function runAgentInWorkspace({
     return {
       reply: res.stdout.trim() || '編集を完了しました。',
       sessionId: 'codex-last',
+      usedModel: cleanModel || null,
     };
   }
 
@@ -256,6 +367,7 @@ async function runAgentInWorkspace({
     return {
       reply: res.stdout.trim() || '編集を完了しました。',
       sessionId: sessionId || null,
+      usedModel: cleanModel || null,
     };
   }
 
@@ -274,6 +386,7 @@ async function runAgentInWorkspace({
     return {
       reply: res.stdout.trim() || res.stderr.trim() || 'カスタムコマンドを実行しました。',
       sessionId: sessionId || null,
+      usedModel: cleanModel || null,
     };
   }
 
@@ -315,6 +428,9 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
   const version = readVersion();
   const workspacesRoot = path.join(os.tmpdir(), 'shirube-agent-workspaces');
   fs.mkdirSync(workspacesRoot, { recursive: true });
+
+  // Warm up Antigravity models list in the background so /api/health returns fast
+  warmUpAgyModels();
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin || '*';
@@ -361,7 +477,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
       try {
         const body = await readJsonBody(req);
         const {
-          agent = 'claude',
+          agent = 'agy',
           model = '',
           customCommand = '',
           docId = 'default',
@@ -410,6 +526,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
             ok: true,
             reply: result.reply,
             sessionId: result.sessionId,
+            usedModel: result.usedModel ?? null,
             files: afterFiles,
             changedPaths,
           },
@@ -432,23 +549,24 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
     sendJson(res, 404, { ok: false, error: 'Not Found' }, origin);
   });
 
-  server.listen(port, '127.0.0.1', () => {
+  // Listen on dual-stack (IPv4 + IPv6) so Windows browsers on WSL2 can reach both
+  // http://localhost:3001 (::1) and http://127.0.0.1:3001 seamlessly.
+  server.listen(port, () => {
     const detected = detectAgents()
       .filter((a) => a.installed)
-      .map((a) => a.name);
+      .map((a) => (a.defaultModel ? `${a.name} (${a.defaultModel})` : a.name));
     console.log(
-      `[Shirube Bridge] http://127.0.0.1:${port} で待機中` +
+      `[Shirube Bridge] http://localhost:${port} で待機中` +
         (token ? ' (Bearer トークン認証あり)' : '') +
         (detected.length > 0
           ? ` | 検出エージェント: ${detected.join(', ')}`
-          : ' | 検出エージェント: なし（claude / codex / gemini 未検出）')
+          : ' | 検出エージェント: なし')
     );
   });
 
   return server;
 }
 
-// Direct CLI invocation
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let port = Number(process.env.SHIRUBE_BRIDGE_PORT || 3001);
   let token = process.env.SHIRUBE_BRIDGE_TOKEN || '';

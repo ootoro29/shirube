@@ -182,14 +182,20 @@ export default function AgentChatPopup({
 
   const activeAgentBadge =
     config.mode === 'bridge'
-      ? config.bridgeAgent === 'claude'
-        ? 'Claude Code'
-        : config.bridgeAgent === 'codex'
-          ? 'Codex CLI'
-          : config.bridgeAgent === 'gemini'
-            ? 'Gemini CLI'
-            : 'カスタム CLI'
+      ? config.bridgeAgent === 'agy'
+        ? 'Antigravity'
+        : config.bridgeAgent === 'claude'
+          ? 'Claude Code'
+          : config.bridgeAgent === 'codex'
+            ? 'Codex CLI'
+            : config.bridgeAgent === 'gemini'
+              ? 'Gemini CLI'
+              : 'カスタム CLI'
       : `API: ${config.apiModel || '未設定'}`;
+
+  const defaultBridgeModelLabel = currentBridgeAgentInfo?.defaultModel
+    ? `CLI設定 (${currentBridgeAgentInfo.defaultModel})`
+    : `${activeAgentBadge} の標準設定`;
 
   const buildFocusContext = () => {
     const lines = [
@@ -249,6 +255,7 @@ export default function AgentChatPopup({
         role: 'assistant',
         content: result.reply,
         timestamp: new Date().toISOString(),
+        usedModel: result.usedModel,
         changedPaths: result.changedPaths,
         undoSnapshot:
           result.updatedDoc && result.changedPaths.length > 0
@@ -415,12 +422,15 @@ export default function AgentChatPopup({
 
           {config.mode === 'bridge' ? (
             <div className="space-y-2.5 text-[11px]">
+              <p className="leading-relaxed text-[#6E6A63]">
+                手元でログイン済みのサブスク契約（<strong>Claude Pro/Max</strong>・<strong>Antigravity</strong> 等）の CLI をそのまま呼び出します（API キー・従量課金不要）。
+              </p>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={config.bridgeUrl}
                   onChange={(e) => updateConfig({ bridgeUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:3001"
+                  placeholder="http://localhost:3001"
                   className="min-w-0 flex-1 border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
                 />
                 <button
@@ -458,7 +468,10 @@ export default function AgentChatPopup({
                         key={a.id}
                         type="button"
                         onClick={() =>
-                          updateConfig({ bridgeAgent: a.id as BridgeAgentId })
+                          updateConfig({
+                            bridgeAgent: a.id as BridgeAgentId,
+                            bridgeModel: '',
+                          })
                         }
                         className={`flex items-center justify-between border px-2 py-1.5 text-left transition cursor-pointer ${
                           config.bridgeAgent === a.id
@@ -478,7 +491,9 @@ export default function AgentChatPopup({
                     ))}
                     <button
                       type="button"
-                      onClick={() => updateConfig({ bridgeAgent: 'custom' })}
+                      onClick={() =>
+                        updateConfig({ bridgeAgent: 'custom', bridgeModel: '' })
+                      }
                       className={`flex items-center justify-between border px-2 py-1.5 text-left transition cursor-pointer ${
                         config.bridgeAgent === 'custom'
                           ? 'border-[#1B1A18] bg-[#FAF9F6] font-semibold text-[#1B1A18]'
@@ -519,7 +534,7 @@ export default function AgentChatPopup({
                         }}
                         className="min-w-0 flex-1 border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
                       >
-                        <option value="">(CLI デフォルト)</option>
+                        <option value="">{defaultBridgeModelLabel}</option>
                         {bridgeModelOptions.map((m) => (
                           <option key={m} value={m}>
                             {m}
@@ -698,6 +713,11 @@ export default function AgentChatPopup({
                   </div>
                 )}
                 <div>{msg.content}</div>
+                {msg.role === 'assistant' && msg.usedModel && (
+                  <div className="mt-1.5 font-mono text-[9.5px] text-[#8F8A80]">
+                    使用モデル: {msg.usedModel}
+                  </div>
+                )}
 
                 {/* Changed files card + 1-click Undo checkpoint */}
                 {msg.changedPaths && msg.changedPaths.length > 0 && (
@@ -773,7 +793,7 @@ export default function AgentChatPopup({
                 aria-label="CLIモデル切替"
                 className="max-w-[190px] truncate border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 font-mono text-[10px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
               >
-                <option value="">{activeAgentBadge}（既定）</option>
+                <option value="">{defaultBridgeModelLabel}</option>
                 {bridgeModelOptions.map((m) => (
                   <option key={m} value={m}>
                     {m}

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -78,6 +79,7 @@ function showHelp() {
 オプション (start):
   --port <N>         使用するポート番号（既定: 3000）
   --bridge-port <N>  エージェントブリッジのポート番号（既定: 3001）
+  --dev              開発サーバー (next dev) で起動する（既定は高速な静的ビルド配信）
   --no-bridge        エージェントブリッジを自動起動しない
   --no-open          起動時にブラウザを自動で開かない
 
@@ -556,11 +558,72 @@ async function handleBridge(args) {
   console.log('[Shirube Bridge] 終了するには Ctrl+C を押してください。');
 }
 
-function handleStart(args) {
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function startStaticOutServer(outDir, port) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      const safePath = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
+      let filePath = path.join(outDir, safePath);
+
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(filePath, 'index.html');
+      } else if (!fs.existsSync(filePath)) {
+        const htmlCandidate = `${filePath}.html`;
+        const indexCandidate = path.join(filePath, 'index.html');
+        if (fs.existsSync(htmlCandidate)) {
+          filePath = htmlCandidate;
+        } else if (fs.existsSync(indexCandidate)) {
+          filePath = indexCandidate;
+        } else {
+          filePath = path.join(outDir, '404.html');
+          if (!fs.existsSync(filePath)) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Not Found');
+            return;
+          }
+        }
+      }
+
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+      const status = filePath.endsWith('404.html') ? 404 : 200;
+      res.writeHead(status, {
+        'Content-Type': contentType,
+        'Cache-Control': ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=3600',
+      });
+      fs.createReadStream(filePath).pipe(res);
+    });
+
+    server.on('error', reject);
+    // Dual-stack bind (IPv4 + IPv6) so Windows browsers on WSL2 work reliably via localhost
+    server.listen(Number(port), () => resolve(server));
+  });
+}
+
+async function handleStart(args) {
   let port = '3000';
   let bridgePort = '3001';
   let startBridge = true;
   let shouldOpen = true;
+  let devMode = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--port' && args[i + 1]) {
@@ -573,6 +636,8 @@ function handleStart(args) {
       startBridge = false;
     } else if (args[i] === '--no-open') {
       shouldOpen = false;
+    } else if (args[i] === '--dev') {
+      devMode = true;
     }
   }
 
@@ -594,7 +659,46 @@ function handleStart(args) {
     );
   }
 
-  const child = spawn(npmCmd, ['run', 'dev', '--', '--port', port], {
+  const cleanup = () => {
+    if (bridgeChild && !bridgeChild.killed) {
+      bridgeChild.kill('SIGTERM');
+    }
+  };
+
+  if (!devMode) {
+    const outDir = path.join(APP_DIR, 'out');
+    if (!fs.existsSync(path.join(outDir, 'index.html'))) {
+      console.log('[Shirube] 静的ビルド (out/) を初回生成しています...');
+      const buildRes = spawnSync(npmCmd, ['run', 'build'], {
+        cwd: APP_DIR,
+        stdio: 'inherit',
+        shell: isWin,
+      });
+      if (buildRes.status !== 0) {
+        cleanup();
+        console.error('[Shirube] ビルドに失敗しました。');
+        process.exit(buildRes.status ?? 1);
+      }
+    }
+
+    const server = await startStaticOutServer(outDir, port);
+    console.log(`[Shirube] 静的サーバー起動完了: ${url} (IPv4/IPv6 両対応)`);
+    if (shouldOpen) {
+      openBrowser(url);
+    }
+
+    process.on('SIGINT', () => {
+      cleanup();
+      server.close(() => process.exit(0));
+    });
+    process.on('SIGTERM', () => {
+      cleanup();
+      server.close(() => process.exit(0));
+    });
+    return;
+  }
+
+  const child = spawn(npmCmd, ['run', 'dev', '--', '--hostname', '0.0.0.0', '--port', port], {
     cwd: APP_DIR,
     stdio: ['inherit', 'pipe', 'pipe'],
     shell: isWin,
@@ -612,12 +716,6 @@ function handleStart(args) {
 
   child.stdout.on('data', maybeOpen);
   child.stderr.on('data', (chunk) => process.stderr.write(chunk.toString()));
-
-  const cleanup = () => {
-    if (bridgeChild && !bridgeChild.killed) {
-      bridgeChild.kill('SIGTERM');
-    }
-  };
 
   child.on('exit', (code) => {
     cleanup();
@@ -637,7 +735,7 @@ async function main() {
 
   switch (command) {
     case 'start':
-      handleStart(args);
+      await handleStart(args);
       break;
     case 'bridge':
       await handleBridge(args);

@@ -6,7 +6,7 @@ import {
 } from './documentCodec';
 
 export type AgentConnectionMode = 'bridge' | 'api';
-export type BridgeAgentId = 'claude' | 'codex' | 'gemini' | 'custom';
+export type BridgeAgentId = 'agy' | 'claude' | 'codex' | 'gemini' | 'custom';
 export type ApiProviderPreset = 'openai' | 'gemini' | 'openrouter' | 'ollama' | 'custom';
 
 export interface AgentChatConfig {
@@ -23,10 +23,11 @@ export interface AgentChatConfig {
 }
 
 export interface DetectedBridgeAgent {
-  id: 'claude' | 'codex' | 'gemini';
+  id: 'agy' | 'claude' | 'codex' | 'gemini';
   name: string;
   command: string;
   installed: boolean;
+  defaultModel?: string | null;
   hint: string;
   models?: string[];
 }
@@ -50,6 +51,7 @@ export interface AgentChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  usedModel?: string | null;
   changedPaths?: AgentFileChange[];
   /** Snapshot of the document immediately before this agent turn, enabling 1-click Undo */
   undoSnapshot?: ShirubeDocument;
@@ -111,9 +113,9 @@ export const API_PROVIDER_PRESETS: Record<
 
 export const DEFAULT_AGENT_CHAT_CONFIG: AgentChatConfig = {
   mode: 'bridge',
-  bridgeUrl: 'http://127.0.0.1:3001',
+  bridgeUrl: 'http://localhost:3001',
   bridgeToken: '',
-  bridgeAgent: 'claude',
+  bridgeAgent: 'agy',
   bridgeModel: '',
   customCommand: '',
   apiPreset: 'gemini',
@@ -265,6 +267,7 @@ async function sendViaLocalBridge(params: {
 }): Promise<{
   reply: string;
   sessionId: string | null;
+  usedModel: string | null;
   updatedDoc: ShirubeDocument | null;
   changedPaths: AgentFileChange[];
 }> {
@@ -298,6 +301,7 @@ async function sendViaLocalBridge(params: {
     error?: string;
     reply?: string;
     sessionId?: string | null;
+    usedModel?: string | null;
     files?: Record<string, string>;
     changedPaths?: AgentFileChange[];
   };
@@ -324,6 +328,7 @@ async function sendViaLocalBridge(params: {
   return {
     reply: data.reply || '処理が完了しました。',
     sessionId: data.sessionId ?? sessionId,
+    usedModel: data.usedModel ?? (config.bridgeModel || null),
     updatedDoc,
     changedPaths,
   };
@@ -338,6 +343,7 @@ async function sendViaDirectApi(params: {
 }): Promise<{
   reply: string;
   sessionId: string | null;
+  usedModel: string | null;
   updatedDoc: ShirubeDocument | null;
   changedPaths: AgentFileChange[];
 }> {
@@ -428,6 +434,7 @@ async function sendViaDirectApi(params: {
     return {
       reply: rawContent.trim() || '応答を取得しました。',
       sessionId: null,
+      usedModel: config.apiModel.trim() || null,
       updatedDoc: null,
       changedPaths: [],
     };
@@ -474,6 +481,7 @@ async function sendViaDirectApi(params: {
   return {
     reply: parsed.reply?.trim() || '編集を適用しました。',
     sessionId: null,
+    usedModel: config.apiModel.trim() || null,
     updatedDoc,
     changedPaths,
   };
@@ -489,6 +497,7 @@ export async function sendAgentChatTurn(params: {
 }): Promise<{
   reply: string;
   sessionId: string | null;
+  usedModel: string | null;
   updatedDoc: ShirubeDocument | null;
   changedPaths: AgentFileChange[];
 }> {

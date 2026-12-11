@@ -48,7 +48,7 @@
 - **コーディングエージェント統合チャット＆自動同期（VS Code 風・ローカル版 / Web 版両対応）**
   - ヘッダーの「AIチャット」から画面右下のフローティングチャットを開き、開いている構成・ノートを見ながらチャット形式で直接編集できます（変更ファイル一覧＋1クリック「元に戻す」チェックポイント対応）。
   - **2 つの接続方式（モデル選択・一覧取得対応）**:
-    1. **ローカル CLI ブリッジ（Claude Code / Codex CLI / Gemini CLI / カスタム CLI）**: `./shirube.sh start` でブリッジ（`:3001`）が自動起動し、利用可能な CLI とモデルを選択して実行できます。Web 版からでも手元で `./shirube.sh bridge`（任意で `--token` 指定可）を起動すればローカルのコーディングエージェントへ接続できます。
+    1. **ローカル CLI ブリッジ（Antigravity / Claude Code / Codex CLI / Gemini CLI / カスタム CLI）**: `./shirube.sh start` でブリッジ（`:3001`、IPv4/IPv6 両対応）が自動起動し、手元でログイン済みのサブスク契約（Antigravity・Claude Pro/Max 等）の CLI とモデルをそのまま選択して実行できます（API キー・従量課金不要）。Web 版からでも手元で `./shirube.sh bridge`（任意で `--token` 指定可）を起動すればローカルのコーディングエージェントへ接続できます。
     2. **直接 API 接続（Web 版単体・ブリッジ不要 / BYOK・Ollama）**: 利用者自身の OpenAI / Google Gemini / OpenRouter / Ollama 等の OpenAI 互換 API をブラウザから直接設定でき、プロバイダから利用可能なモデル一覧を取得して切り替えられます（API キーはブラウザの `localStorage` のみに保存）。
   - **文書ごとの自動保存フォルダ紐付け・記憶・1クリック再接続**: 一度ディレクトリを紐付けた文書は、**通常の自動保存先がそのフォルダ**になり、ブラウザ再起動や一時切断後もフォルダ紐付け（IndexedDB）を記憶しているため、フォルダを選び直さずに 1 クリックで再接続できます。
   - さらに、チャット内の同期ボタンから**エージェント定義ファイル（`AGENTS.md` / `CLAUDE.md` / `.cursor/rules/shirube.mdc`）の 1 クリック配置**、およびターミナル向け CLI（`./shirube.sh inspect` / `validate` / `pack` / `unpack`）を利用できます。
