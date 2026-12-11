@@ -65,7 +65,8 @@ function showHelp() {
   node scripts/shirube.mjs [command]    (OS共通)
 
 コマンド:
-  start                          ローカルサーバーを起動してブラウザを開く（デフォルト）
+  start                          ローカルサーバー + エージェントブリッジを起動してブラウザを開く（デフォルト）
+  bridge                         ローカルエージェントブリッジのみ起動する（Web 版から手元の CLI へ接続用）
   update                         Git から最新版を取得し、依存関係を更新する
   version                        現在のバージョンと環境情報を表示する
   inspect <dir|.shirube> [--json] 文書の木構造（構成・主張・ノート・マクロ）を表示する
@@ -75,8 +76,14 @@ function showHelp() {
   help                           このヘルプを表示する
 
 オプション (start):
-  --port <N>   使用するポート番号（既定: 3000）
-  --no-open    起動時にブラウザを自動で開かない
+  --port <N>         使用するポート番号（既定: 3000）
+  --bridge-port <N>  エージェントブリッジのポート番号（既定: 3001）
+  --no-bridge        エージェントブリッジを自動起動しない
+  --no-open          起動時にブラウザを自動で開かない
+
+オプション (bridge):
+  --port <N>         待ち受けポート番号（既定: 3001）
+  --token <SECRET>   Web 版からの接続時に要求する認証トークン（任意）
 `);
 }
 
@@ -530,14 +537,40 @@ function handleUpdate() {
   console.log(`[Shirube] アップデート完了: v${beforeVersion} -> v${afterVersion}`);
 }
 
+async function handleBridge(args) {
+  let port = Number(process.env.SHIRUBE_BRIDGE_PORT || 3001);
+  let token = process.env.SHIRUBE_BRIDGE_TOKEN || '';
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--port' && args[i + 1]) {
+      port = Number(args[i + 1]) || 3001;
+      i += 1;
+    } else if (args[i] === '--token' && args[i + 1]) {
+      token = args[i + 1];
+      i += 1;
+    }
+  }
+
+  const { startBridgeServer } = await import('./agent-bridge.mjs');
+  startBridgeServer({ port, token });
+  console.log('[Shirube Bridge] 終了するには Ctrl+C を押してください。');
+}
+
 function handleStart(args) {
   let port = '3000';
+  let bridgePort = '3001';
+  let startBridge = true;
   let shouldOpen = true;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--port' && args[i + 1]) {
       port = args[i + 1];
       i += 1;
+    } else if (args[i] === '--bridge-port' && args[i + 1]) {
+      bridgePort = args[i + 1];
+      i += 1;
+    } else if (args[i] === '--no-bridge') {
+      startBridge = false;
     } else if (args[i] === '--no-open') {
       shouldOpen = false;
     }
@@ -548,6 +581,18 @@ function handleStart(args) {
   const url = `http://localhost:${port}`;
   console.log(`[Shirube] v${readPackageVersion()} を起動しています (${url})...`);
   console.log('[Shirube] 終了するには Ctrl+C を押してください。');
+
+  let bridgeChild = null;
+  if (startBridge) {
+    bridgeChild = spawn(
+      process.execPath,
+      [path.join(__dirname, 'agent-bridge.mjs'), '--port', bridgePort],
+      {
+        cwd: APP_DIR,
+        stdio: 'inherit',
+      }
+    );
+  }
 
   const child = spawn(npmCmd, ['run', 'dev', '--', '--port', port], {
     cwd: APP_DIR,
@@ -568,11 +613,19 @@ function handleStart(args) {
   child.stdout.on('data', maybeOpen);
   child.stderr.on('data', (chunk) => process.stderr.write(chunk.toString()));
 
+  const cleanup = () => {
+    if (bridgeChild && !bridgeChild.killed) {
+      bridgeChild.kill('SIGTERM');
+    }
+  };
+
   child.on('exit', (code) => {
+    cleanup();
     process.exit(code ?? 0);
   });
 
   process.on('SIGINT', () => {
+    cleanup();
     child.kill('SIGINT');
   });
 }
@@ -585,6 +638,9 @@ async function main() {
   switch (command) {
     case 'start':
       handleStart(args);
+      break;
+    case 'bridge':
+      await handleBridge(args);
       break;
     case 'update':
       handleUpdate();

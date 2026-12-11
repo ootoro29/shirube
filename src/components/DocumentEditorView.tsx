@@ -60,6 +60,7 @@ import {
   updateDeckById,
 } from '@/lib/tree';
 import AgentBridgeModal, { type LiveSyncState } from './AgentBridgeModal';
+import AgentChatPopup from './AgentChatPopup';
 import AttachDeckModal from './AttachDeckModal';
 import CodeBlockView from './CodeBlockView';
 import EditorSettingsModal from './EditorSettingsModal';
@@ -751,6 +752,7 @@ export default function DocumentEditorView({
   const [showSlideViewer, setShowSlideViewer] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAgentChat, setShowAgentChat] = useState(false);
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(
@@ -1387,21 +1389,21 @@ export default function DocumentEditorView({
 
           <button
             type="button"
-            onClick={() => setShowAgentModal(true)}
+            onClick={() => setShowAgentChat((v) => !v)}
             title={
               linkedDirHandle && liveSync.enabled
-                ? `コーディングエージェント自動同期中: ${linkedDirHandle.name}`
-                : 'コーディングエージェント連携（双方向ライブ同期・AGENTS.md/CLAUDE.md配置・CLI）'
+                ? `エージェントチャット / 自動同期中: ${linkedDirHandle.name}`
+                : 'エージェントチャット（Claude Code / Codex / Gemini CLI / 直接API でチャット編集）'
             }
             className={`inline-flex items-center gap-1 transition cursor-pointer ${
-              linkedDirHandle && liveSync.enabled
+              showAgentChat || (linkedDirHandle && liveSync.enabled)
                 ? 'font-medium text-[#2B4C7E]'
                 : 'text-[#5C5850] hover:text-[#2B4C7E]'
             }`}
           >
             <Bot className="h-3.5 w-3.5" />
             <span className="hidden md:inline">
-              {linkedDirHandle && liveSync.enabled ? 'AI同期中' : 'AI連携'}
+              {linkedDirHandle && liveSync.enabled ? 'AI同期中' : 'AIチャット'}
             </span>
           </button>
 
@@ -1788,6 +1790,20 @@ export default function DocumentEditorView({
           settings={editorSettings}
           onChange={handleUpdateEditorSettings}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {showAgentChat && (
+        <AgentChatPopup
+          document={document}
+          currentDeck={currentDeck}
+          activeNode={activeNodeContext?.node ?? null}
+          onApplyDocument={(nextDoc, notice) => {
+            onChangeDocument(() => nextDoc);
+            notify(notice);
+          }}
+          onOpenFolderSyncModal={() => setShowAgentModal(true)}
+          onClose={() => setShowAgentChat(false)}
         />
       )}
 

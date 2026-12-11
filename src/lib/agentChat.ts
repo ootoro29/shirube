@@ -1,0 +1,431 @@
+import type { ShirubeDocument } from '@/types/shirube';
+import { buildAgentRuleFileContent } from './agentRules';
+import {
+  buildDocumentFromFileMap,
+  serializeDocumentToFileMap,
+} from './documentCodec';
+
+export type AgentConnectionMode = 'bridge' | 'api';
+export type BridgeAgentId = 'claude' | 'codex' | 'gemini' | 'custom';
+export type ApiProviderPreset = 'openai' | 'gemini' | 'openrouter' | 'ollama' | 'custom';
+
+export interface AgentChatConfig {
+  mode: AgentConnectionMode;
+  bridgeUrl: string;
+  bridgeToken: string;
+  bridgeAgent: BridgeAgentId;
+  customCommand: string;
+  apiPreset: ApiProviderPreset;
+  apiBaseUrl: string;
+  apiKey: string;
+  apiModel: string;
+}
+
+export interface DetectedBridgeAgent {
+  id: 'claude' | 'codex' | 'gemini';
+  name: string;
+  command: string;
+  installed: boolean;
+  hint: string;
+}
+
+export interface BridgeHealthResponse {
+  ok: boolean;
+  service: string;
+  version: string;
+  port: number;
+  requiresToken: boolean;
+  agents: DetectedBridgeAgent[];
+}
+
+export interface AgentFileChange {
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+}
+
+export interface AgentChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  changedPaths?: AgentFileChange[];
+  /** Snapshot of the document immediately before this agent turn, enabling 1-click Undo */
+  undoSnapshot?: ShirubeDocument;
+  reverted?: boolean;
+  error?: boolean;
+}
+
+export const API_PROVIDER_PRESETS: Record<
+  ApiProviderPreset,
+  { label: string; baseUrl: string; defaultModel: string; requiresKey: boolean }
+> = {
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    requiresKey: true,
+  },
+  gemini: {
+    label: 'Google Gemini (OpenAI互換)',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    requiresKey: true,
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'anthropic/claude-3.5-sonnet',
+    requiresKey: true,
+  },
+  ollama: {
+    label: 'Ollama (ローカル LLM)',
+    baseUrl: 'http://localhost:11434/v1',
+    defaultModel: 'qwen2.5-coder:7b',
+    requiresKey: false,
+  },
+  custom: {
+    label: 'カスタム OpenAI 互換 API',
+    baseUrl: '',
+    defaultModel: '',
+    requiresKey: false,
+  },
+};
+
+export const DEFAULT_AGENT_CHAT_CONFIG: AgentChatConfig = {
+  mode: 'bridge',
+  bridgeUrl: 'http://127.0.0.1:3001',
+  bridgeToken: '',
+  bridgeAgent: 'claude',
+  customCommand: '',
+  apiPreset: 'gemini',
+  apiBaseUrl: API_PROVIDER_PRESETS.gemini.baseUrl,
+  apiKey: '',
+  apiModel: API_PROVIDER_PRESETS.gemini.defaultModel,
+};
+
+const STORAGE_KEY = 'shirube-agent-chat-config-v1';
+
+export function loadAgentChatConfig(): AgentChatConfig {
+  if (typeof window === 'undefined') return DEFAULT_AGENT_CHAT_CONFIG;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_AGENT_CHAT_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AgentChatConfig>;
+    return { ...DEFAULT_AGENT_CHAT_CONFIG, ...parsed };
+  } catch {
+    return DEFAULT_AGENT_CHAT_CONFIG;
+  }
+}
+
+export function saveAgentChatConfig(config: AgentChatConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export async function checkBridgeHealth(
+  bridgeUrl: string
+): Promise<BridgeHealthResponse | null> {
+  const cleanUrl = bridgeUrl.replace(/\/+$/, '');
+  if (!cleanUrl) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(`${cleanUrl}/api/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as BridgeHealthResponse;
+    return data.ok ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function serializeFilesObject(doc: ShirubeDocument): Record<string, string> {
+  const map = serializeDocumentToFileMap(doc);
+  const obj: Record<string, string> = {};
+  for (const [k, v] of map.entries()) {
+    obj[k] = v;
+  }
+  return obj;
+}
+
+interface DirectApiEditResponse {
+  reply?: string;
+  operations?: Array<{
+    action: 'upsert' | 'delete';
+    path: string;
+    content?: string;
+  }>;
+}
+
+function extractJsonObject(raw: string): DirectApiEditResponse | null {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*\n([\s\S]*?)```/);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate) as DirectApiEditResponse;
+  } catch {
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(
+          candidate.slice(firstBrace, lastBrace + 1)
+        ) as DirectApiEditResponse;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function sendViaLocalBridge(params: {
+  config: AgentChatConfig;
+  document: ShirubeDocument;
+  message: string;
+  focusContext: string;
+  sessionId: string | null;
+}): Promise<{
+  reply: string;
+  sessionId: string | null;
+  updatedDoc: ShirubeDocument | null;
+  changedPaths: AgentFileChange[];
+}> {
+  const { config, document, message, focusContext, sessionId } = params;
+  const cleanUrl = config.bridgeUrl.replace(/\/+$/, '');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.bridgeToken.trim()) {
+    headers.Authorization = `Bearer ${config.bridgeToken.trim()}`;
+  }
+
+  const res = await fetch(`${cleanUrl}/api/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      agent: config.bridgeAgent,
+      customCommand: config.customCommand,
+      docId: document.id,
+      message,
+      focusContext,
+      sessionId,
+      files: serializeFilesObject(document),
+      rulesContent: buildAgentRuleFileContent('agents_md'),
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    reply?: string;
+    sessionId?: string | null;
+    files?: Record<string, string>;
+    changedPaths?: AgentFileChange[];
+  };
+
+  if (!res.ok || !data.ok) {
+    throw new Error(
+      data.error || `ローカルブリッジとの通信に失敗しました (HTTP ${res.status})`
+    );
+  }
+
+  const changedPaths = data.changedPaths ?? [];
+  let updatedDoc: ShirubeDocument | null = null;
+  if (changedPaths.length > 0 && data.files) {
+    const nextMap = new Map<string, string>(Object.entries(data.files));
+    const parsed = buildDocumentFromFileMap(nextMap);
+    updatedDoc = {
+      ...parsed,
+      id: document.id,
+      isDemo: false,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  return {
+    reply: data.reply || '処理が完了しました。',
+    sessionId: data.sessionId ?? sessionId,
+    updatedDoc,
+    changedPaths,
+  };
+}
+
+async function sendViaDirectApi(params: {
+  config: AgentChatConfig;
+  document: ShirubeDocument;
+  message: string;
+  history: AgentChatMessage[];
+  focusContext: string;
+}): Promise<{
+  reply: string;
+  sessionId: string | null;
+  updatedDoc: ShirubeDocument | null;
+  changedPaths: AgentFileChange[];
+}> {
+  const { config, document, message, history, focusContext } = params;
+  const baseUrl = config.apiBaseUrl.replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('API ベース URL が設定されていません。');
+  }
+  if (!config.apiModel.trim()) {
+    throw new Error('モデル名が設定されていません。');
+  }
+
+  const fileMap = serializeDocumentToFileMap(document);
+  const filesContext = [...fileMap.entries()]
+    .map(([p, c]) => `=== FILE: ${p} ===\n${c}`)
+    .join('\n\n');
+
+  const systemPrompt = [
+    'あなたは 導（Shirube）エディタに統合されたコーディング＆文書編集エージェントです。',
+    buildAgentRuleFileContent('agents_md'),
+    '',
+    '## 応答フォーマット（厳守）',
+    '必ず以下の JSON オブジェクトのみを返してください（余計な前置きや説明は JSON の reply フィールド内に書いてください）:',
+    '```json',
+    '{',
+    '  "reply": "ユーザーへの日本語の返答・変更サマリー",',
+    '  "operations": [',
+    '    { "action": "upsert", "path": "deck.md", "content": "ファイル全文..." },',
+    '    { "action": "upsert", "path": "nodes/new-note.node.md", "content": "ファイル全文..." },',
+    '    { "action": "delete", "path": "nodes/unused.node.md" }',
+    '  ]',
+    '}',
+    '```',
+    '- 質問への回答やレビューのみでファイル編集が不要な場合は `"operations": []` にしてください。',
+    '- `upsert` の `content` には変更後のファイル全文を入れてください（既存の他セクションを消さないこと）。',
+    '- `deck.md` に新しいノートを追加する場合は、必ず `nodes/<slug>.node.md` の `upsert` と `deck.md` のリンク追記を両方含めてください。',
+  ].join('\n');
+
+  const recentHistory = history.slice(-6).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  const userTurn = [
+    focusContext ? `[現在の編集コンテキスト]\n${focusContext}` : '',
+    `[現在のワークスペースファイル一覧]\n${filesContext}`,
+    `[ユーザーからの指示]\n${message}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.apiKey.trim()) {
+    headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+  }
+
+  const res = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: config.apiModel.trim(),
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        ...recentHistory,
+        { role: 'user', content: userTurn },
+      ],
+    }),
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string };
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+
+  if (!res.ok) {
+    throw new Error(
+      payload.error?.message || `API リクエストに失敗しました (HTTP ${res.status})`
+    );
+  }
+
+  const rawContent = payload.choices?.[0]?.message?.content ?? '';
+  const parsed = extractJsonObject(rawContent);
+
+  if (!parsed) {
+    return {
+      reply: rawContent.trim() || '応答を取得しました。',
+      sessionId: null,
+      updatedDoc: null,
+      changedPaths: [],
+    };
+  }
+
+  const ops = Array.isArray(parsed.operations) ? parsed.operations : [];
+  const nextMap = new Map(fileMap);
+  const changedPaths: AgentFileChange[] = [];
+
+  for (const op of ops) {
+    if (!op || typeof op.path !== 'string') continue;
+    const cleanPath = op.path.replace(/^\/+/, '');
+    if (!cleanPath || cleanPath.includes('..')) continue;
+
+    if (op.action === 'delete') {
+      if (nextMap.has(cleanPath)) {
+        nextMap.delete(cleanPath);
+        changedPaths.push({ path: cleanPath, status: 'deleted' });
+      }
+    } else if (op.action === 'upsert' && typeof op.content === 'string') {
+      const existed = nextMap.has(cleanPath);
+      const prevContent = nextMap.get(cleanPath);
+      if (!existed || prevContent !== op.content) {
+        nextMap.set(cleanPath, op.content);
+        changedPaths.push({
+          path: cleanPath,
+          status: existed ? 'modified' : 'added',
+        });
+      }
+    }
+  }
+
+  let updatedDoc: ShirubeDocument | null = null;
+  if (changedPaths.length > 0) {
+    const rebuilt = buildDocumentFromFileMap(nextMap);
+    updatedDoc = {
+      ...rebuilt,
+      id: document.id,
+      isDemo: false,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  return {
+    reply: parsed.reply?.trim() || '編集を適用しました。',
+    sessionId: null,
+    updatedDoc,
+    changedPaths,
+  };
+}
+
+export async function sendAgentChatTurn(params: {
+  config: AgentChatConfig;
+  document: ShirubeDocument;
+  message: string;
+  history: AgentChatMessage[];
+  focusContext: string;
+  sessionId: string | null;
+}): Promise<{
+  reply: string;
+  sessionId: string | null;
+  updatedDoc: ShirubeDocument | null;
+  changedPaths: AgentFileChange[];
+}> {
+  if (params.config.mode === 'bridge') {
+    return sendViaLocalBridge(params);
+  }
+  return sendViaDirectApi(params);
+}
