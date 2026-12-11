@@ -775,6 +775,25 @@ export default function AgentChatPopup({
                       </select>
                     </div>
                   )}
+
+                  {/* Optional Obsidian Vault read-only reference path */}
+                  <div className="border-t border-[#F0EDE6] pt-2">
+                    <label className="mb-1 block text-[10px] text-[#6E6A63]">
+                      参照 Obsidian Vault パス（任意・読み取り用）
+                    </label>
+                    <input
+                      type="text"
+                      value={config.obsidianVaultPath}
+                      onChange={(e) =>
+                        updateConfig({ obsidianVaultPath: e.target.value })
+                      }
+                      placeholder="例: /home/user/Obsidian/StudyVault または ~/Vault"
+                      className="w-full border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[10.5px] text-[#1B1A18] focus:border-[#1B1A18] focus:bg-white focus:outline-none"
+                    />
+                    <p className="mt-0.5 text-[9.5px] text-[#8F8A80]">
+                      設定するとエージェントが Vault 内の既存メモを読み取って構成化・[[Wikilink]] 付けを行えます
+                    </p>
+                  </div>
                 </div>
               ) : (
                 <div className="border border-[#E6E2D8] bg-[#FAF9F6] p-2.5 text-[11px] leading-relaxed text-[#5C5850]">

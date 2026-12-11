@@ -691,6 +691,42 @@ function readJsonBody(req) {
   });
 }
 
+function summarizeObsidianVault(vaultPathRaw) {
+  const cleaned = String(vaultPathRaw || '').trim();
+  if (!cleaned) return null;
+  const resolved = path.resolve(cleaned.replace(/^~(?=$|[\\/])/, os.homedir()));
+  try {
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      return { valid: false, resolved, error: `指定された Obsidian Vault パスが見つかりません: ${resolved}` };
+    }
+    const mdFiles = [];
+    const MAX_SCAN = 200;
+    const walk = (dir, prefix, depth) => {
+      if (depth > 5 || mdFiles.length >= MAX_SCAN) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (mdFiles.length >= MAX_SCAN) break;
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(path.join(dir, entry.name), rel, depth + 1);
+        } else if (entry.name.toLowerCase().endsWith('.md')) {
+          mdFiles.push(rel);
+        }
+      }
+    };
+    walk(resolved, '', 0);
+    return { valid: true, resolved, totalFound: mdFiles.length, sampleFiles: mdFiles.slice(0, 45) };
+  } catch (err) {
+    return { valid: false, resolved, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export function startBridgeServer({ port = 3001, token = '' } = {}) {
   const version = readVersion();
   const workspacesRoot = path.join(os.tmpdir(), 'shirube-agent-workspaces');
@@ -748,6 +784,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
           agent = 'agy',
           model = '',
           customCommand = '',
+          obsidianVaultPath = '',
           docId = 'default',
           message = '',
           focusContext = '',
@@ -792,10 +829,37 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
         syncFilesToWorkspace(workspaceDir, files, rulesContent);
         const beforeFiles = readWorkspaceFiles(workspaceDir);
 
+        const vaultInfo = summarizeObsidianVault(obsidianVaultPath);
+        let vaultPromptBlock = '';
+        if (vaultInfo?.valid) {
+          recordLog({
+            time: new Date().toISOString(),
+            kind: 'status',
+            text: `Obsidian Vault を参照設定: ${vaultInfo.resolved} (${vaultInfo.totalFound} ノート)`,
+          });
+          vaultPromptBlock = [
+            `\n[参照用 Obsidian Vault（読み取り専用）]`,
+            `パス: ${vaultInfo.resolved}`,
+            `必要に応じてこの Vault 内の .md ノートを読み取り、Shirube 側の deck.md / nodes/*.node.md へ内容を反映したり [[ノート名]] でリンクを張ってください（ユーザーが明示的に依頼しない限り、Obsidian Vault 側のファイルは変更しないでください）。`,
+            vaultInfo.sampleFiles.length > 0
+              ? `ノート一覧（抜粋）:\n${vaultInfo.sampleFiles.map((f) => `- ${f}`).join('\n')}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+        } else if (vaultInfo && !vaultInfo.valid) {
+          recordLog({
+            time: new Date().toISOString(),
+            kind: 'status',
+            text: `警告: ${vaultInfo.error}`,
+          });
+        }
+
         const fullPrompt = [
           'あなたは 導（Shirube）エディタに統合されたコーディングエージェントです。',
           'この作業ディレクトリの AGENTS.md / CLAUDE.md の仕様に従い、ファイル読み書きツールを使って deck.md, nodes/*.node.md, decks/*/deck.md, _macros.json を直接確認・編集してください（不要なシェルコマンドの実行は避けてください）。',
           focusContext ? `\n[現在の編集コンテキスト]\n${focusContext}` : '',
+          vaultPromptBlock,
           `\n[ユーザーからの指示]\n${message}`,
           '\n完了後、行った編集内容や回答を日本語で簡潔に報告してください。',
         ]
