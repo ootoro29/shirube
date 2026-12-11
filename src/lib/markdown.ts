@@ -94,6 +94,74 @@ function renderObsidianWikilinksInHtml(html: string): string {
 }
 
 /**
+ * Escapes `|` and `\|` inside inline `$...$` math spans on GFM table rows (`| ... |`)
+ * into `\vert` / `\Vert` so `remark-gfm` does not split table cells in the middle of
+ * math expressions like `$|\delta|$`, `$\frac{1}{|\mathcal{A}|}$`, or `$\|x\|_2$`.
+ */
+function escapePipesInTableMath(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const out: string[] = [];
+  let inCode = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      inCode = !inCode;
+      out.push(line);
+      continue;
+    }
+    if (inCode || !trimmed.includes('|') || !trimmed.includes('$')) {
+      out.push(line);
+      continue;
+    }
+
+    // Only transform lines that look like GFM table rows (start with `|` or have multiple `|` separators)
+    const isTableRow = trimmed.startsWith('|') || (trimmed.match(/\|/g)?.length ?? 0) >= 2;
+    if (!isTableRow) {
+      out.push(line);
+      continue;
+    }
+
+    // Walk character-by-character outside inline code (`...`) to rewrite `$...$` spans
+    let result = '';
+    let i = 0;
+    while (i < line.length) {
+      const ch = line[i];
+      if (ch === '`') {
+        const endTick = line.indexOf('`', i + 1);
+        if (endTick !== -1) {
+          result += line.slice(i, endTick + 1);
+          i = endTick + 1;
+          continue;
+        }
+      }
+      if (ch === '$' && line[i + 1] !== '$' && (i === 0 || line[i - 1] !== '\\')) {
+        // Find matching closing single `$`
+        let j = i + 1;
+        while (j < line.length) {
+          if (line[j] === '$' && line[j - 1] !== '\\') break;
+          j++;
+        }
+        if (j < line.length && line[j] === '$') {
+          const inner = line.slice(i + 1, j);
+          const safeInner = inner
+            .replace(/\\\|/g, '\\Vert ')
+            .replace(/\|/g, '\\vert ');
+          result += `$${safeInner}$`;
+          i = j + 1;
+          continue;
+        }
+      }
+      result += ch;
+      i++;
+    }
+    out.push(result);
+  }
+
+  return out.join('\n');
+}
+
+/**
  * Renders Markdown with GFM + KaTeX (aligned environments & custom macros) + Obsidian wikilinks.
  */
 export function renderMarkdownToHtml(
@@ -101,7 +169,7 @@ export function renderMarkdownToHtml(
   macros: Record<string, string>
 ): string {
   const safeMacros: Record<string, string> = { ...macros };
-  const normalized = normalizeDisplayMathBlocks(markdown);
+  const normalized = escapePipesInTableMath(normalizeDisplayMathBlocks(markdown));
 
   try {
     const file = unified()
