@@ -135,7 +135,7 @@ interface DocumentEditorViewProps {
   document: ShirubeDocument;
   allDocuments: ShirubeDocument[];
   initialFocusMode?: 'normal' | 'scratchpad';
-  initialOpenCitations?: boolean;
+  initialReferencePdf?: { title: string; url: string; isObjectUrl?: boolean } | null;
   saveState: 'saved' | 'saving';
   featureConfig: ShirubeFeatureConfig;
   account: CloudAccountState;
@@ -953,7 +953,7 @@ export default function DocumentEditorView({
   document,
   allDocuments,
   initialFocusMode = 'normal',
-  initialOpenCitations = false,
+  initialReferencePdf = null,
   saveState,
   featureConfig,
   account,
@@ -1000,13 +1000,13 @@ export default function DocumentEditorView({
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
-  const [showCitationsModal, setShowCitationsModal] = useState(initialOpenCitations);
+  const [showCitationsModal, setShowCitationsModal] = useState(false);
   const [highlightCiteKey, setHighlightCiteKey] = useState<string | null>(null);
   const [referencePdf, setReferencePdf] = useState<{
     title: string;
     url: string;
     isObjectUrl?: boolean;
-  } | null>(null);
+  } | null>(initialReferencePdf);
   const [undoStack, setUndoStack] = useState<ShirubeDocument[]>([]);
   const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
   const lastUndoAtRef = useRef<number>(0);
