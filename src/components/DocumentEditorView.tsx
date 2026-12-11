@@ -952,6 +952,7 @@ export default function DocumentEditorView({
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showScratchpad, setShowScratchpad] = useState(false);
+  const [focusMode, setFocusMode] = useState<'normal' | 'note' | 'scratchpad'>('normal');
   const [alwaysShowChildren, setAlwaysShowChildren] = useState(false);
   const [agentInitialDraft, setAgentInitialDraft] = useState<string | null>(null);
   const [showAgentChat, setShowAgentChat] = useState(false);
@@ -961,6 +962,8 @@ export default function DocumentEditorView({
   const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
   const lastUndoAtRef = useRef<number>(0);
   const dragClaimRef = useRef<{ sectionId: string; claimId: string } | null>(null);
+  const deckScrollRef = useRef<HTMLElement | null>(null);
+  const scrollTopByDeckRef = useRef<Record<string, number>>({});
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(
     DEFAULT_EDITOR_SETTINGS
   );
@@ -1096,6 +1099,70 @@ export default function DocumentEditorView({
       selectedNodeId ? findDirectNodeInDeck(currentDeck, selectedNodeId) : null,
     [currentDeck, selectedNodeId]
   );
+
+  // All direct notes in the current deck (for Note-only focus switcher)
+  const currentDeckNotes = useMemo(() => {
+    const list: Array<{
+      sectionId: string;
+      sectionHeading: string;
+      claimId: string;
+      node: NodeItem;
+    }> = [];
+    for (const sec of currentDeck.sections) {
+      for (const claim of sec.claims) {
+        for (const ch of claim.children) {
+          if (ch.kind === 'node') {
+            list.push({
+              sectionId: sec.id,
+              sectionHeading: sec.heading || '無題セクション',
+              claimId: claim.id,
+              node: ch,
+            });
+          }
+        }
+      }
+    }
+    return list;
+  }, [currentDeck]);
+
+  // Restore saved scroll position whenever returning to a Deck or switching back from focus mode
+  useEffect(() => {
+    if (focusMode !== 'normal') return;
+    const targetTop = scrollTopByDeckRef.current[currentDeck.id] ?? 0;
+    const raf = requestAnimationFrame(() => {
+      if (deckScrollRef.current) {
+        deckScrollRef.current.scrollTop = targetTop;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [currentDeck.id, focusMode]);
+
+  const saveCurrentDeckScroll = () => {
+    if (deckScrollRef.current) {
+      scrollTopByDeckRef.current[currentDeck.id] = deckScrollRef.current.scrollTop;
+    }
+  };
+
+  const navigateDeckPath = (nextPath: string[], nextNodeId: string | null = null) => {
+    saveCurrentDeckScroll();
+    setDeckPath(nextPath);
+    setSelectedNodeId(nextNodeId);
+    setNodeExpanded(false);
+    setFocusMode('normal');
+  };
+
+  const enterNoteFocusMode = () => {
+    saveCurrentDeckScroll();
+    if (!selectedNodeId && currentDeckNotes.length > 0) {
+      setSelectedNodeId(currentDeckNotes[0].node.id);
+    }
+    setFocusMode('note');
+  };
+
+  const enterScratchpadFocusMode = () => {
+    saveCurrentDeckScroll();
+    setFocusMode('scratchpad');
+  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -1686,6 +1753,8 @@ export default function DocumentEditorView({
   };
 
   const handleOpenSubDeck = (subDeckId: string) => {
+    saveCurrentDeckScroll();
+    scrollTopByDeckRef.current[subDeckId] = scrollTopByDeckRef.current[subDeckId] ?? 0;
     setDeckPath([...trail.map((t) => t.id), subDeckId]);
     setSelectedNodeId(null);
   };
@@ -1780,7 +1849,59 @@ export default function DocumentEditorView({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5 text-xs sm:gap-3.5">
+        <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
+          {/* Compact Workspace Focus Mode Switcher: 構成 / ノート / 仮メモ */}
+          <div
+            role="tablist"
+            aria-label="編集画面モード"
+            className="inline-flex items-center border border-[#E6E2D8] bg-[#FAF9F6] p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={focusMode === 'normal'}
+              onClick={() => setFocusMode('normal')}
+              className={`px-2 py-0.5 transition cursor-pointer ${
+                focusMode === 'normal'
+                  ? 'bg-white font-medium text-[#1B1A18] shadow-2xs'
+                  : 'text-[#6E6A63] hover:text-[#1B1A18]'
+              }`}
+            >
+              構成
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={focusMode === 'note'}
+              onClick={enterNoteFocusMode}
+              title="ノートだけ集中編集画面へ切替"
+              className={`px-2 py-0.5 transition cursor-pointer ${
+                focusMode === 'note'
+                  ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
+                  : 'text-[#6E6A63] hover:text-[#1B1A18]'
+              }`}
+            >
+              ノート
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={focusMode === 'scratchpad'}
+              onClick={enterScratchpadFocusMode}
+              title="仮メモだけ集中編集画面へ切替"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 transition cursor-pointer ${
+                focusMode === 'scratchpad'
+                  ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
+                  : 'text-[#6E6A63] hover:text-[#1B1A18]'
+              }`}
+            >
+              仮メモ
+              {document.scratchpad?.trim() && (
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]" />
+              )}
+            </button>
+          </div>
+
           {/* Quick Search (Ctrl/Cmd + K) */}
           <button
             type="button"
@@ -2025,8 +2146,7 @@ export default function DocumentEditorView({
                     <button
                       type="button"
                       onClick={() => {
-                        setDeckPath(trail.slice(0, idx + 1).map((t) => t.id));
-                        setSelectedNodeId(null);
+                        navigateDeckPath(trail.slice(0, idx + 1).map((t) => t.id));
                       }}
                       className="font-editorial truncate hover:text-[#2B4C7E] cursor-pointer"
                     >
@@ -2057,18 +2177,207 @@ export default function DocumentEditorView({
             currentDeckId={currentDeck.id}
             selectedNodeId={selectedNodeId}
             onNavigateDeck={(path) => {
-              setDeckPath(path);
-              setSelectedNodeId(null);
-              setNodeExpanded(false);
+              navigateDeckPath(path, null);
             }}
             onNavigateNode={(path, nodeId) => {
-              setDeckPath(path);
-              setSelectedNodeId(nodeId);
+              navigateDeckPath(path, nodeId);
             }}
             onClose={() => setShowTreeDrawer(false)}
           />
         )}
 
+        {/* FOCUS VIEW A: Scratchpad-only Fullscreen Editor */}
+        {focusMode === 'scratchpad' ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F6]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <StickyNote className="h-4 w-4 text-[#2B4C7E]" />
+                <span className="font-editorial font-semibold text-[#1B1A18]">
+                  仮メモ集中モード
+                </span>
+                <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
+                  思考を止めずに書き殴り、区切りで主張・ノート・AI整理へ昇格
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!document.scratchpad?.trim()}
+                  onClick={() => {
+                    promoteScratchpadToClaims();
+                    setFocusMode('normal');
+                  }}
+                  className="border border-[#CFC9BC] bg-white px-2.5 py-1 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                >
+                  各行を主張へ追加
+                </button>
+                <button
+                  type="button"
+                  disabled={!document.scratchpad?.trim()}
+                  onClick={() => {
+                    promoteScratchpadToNote();
+                    setFocusMode('note');
+                  }}
+                  className="border border-[#CFC9BC] bg-white px-2.5 py-1 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                >
+                  ノート化して開く
+                </button>
+                <button
+                  type="button"
+                  disabled={!document.scratchpad?.trim()}
+                  onClick={sendScratchpadToAgent}
+                  className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2.5 py-1 text-[11px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
+                >
+                  <Bot className="h-3 w-3" />
+                  AIで整理
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFocusMode('normal')}
+                  className="border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1 text-[11px] text-[#5C5850] hover:text-[#1B1A18] cursor-pointer"
+                >
+                  構成へ戻る
+                </button>
+              </div>
+            </div>
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#E6E2D8] overflow-hidden lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+              <div className="flex min-h-0 flex-col bg-white p-5">
+                <SmartMarkdownTextarea
+                  autoFocus
+                  value={document.scratchpad ?? ''}
+                  onChange={updateScratchpad}
+                  macros={document.macros}
+                  settings={editorSettings}
+                  placeholder="ここに勉強中のメモ・数式（$...$ / $$...$$）・疑問点・引用・Mermaid図などを自由に書き留められます..."
+                  className="min-h-0 flex-1 resize-none border-0 bg-transparent text-sm leading-relaxed focus:outline-none"
+                />
+              </div>
+              <div
+                style={{ zoom: `${zoomPercent}%` }}
+                className="min-h-0 overflow-y-auto bg-[#FAF9F6] p-6"
+              >
+                {document.scratchpad?.trim() ? (
+                  <MarkdownPreview
+                    markdown={document.scratchpad}
+                    macros={document.macros}
+                  />
+                ) : (
+                  <p className="text-xs text-[#8F8A80]">
+                    左ペインに入力すると、ここに数式・Markdown・Mermaid/SVG がリアルタイム表示されます。
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : focusMode === 'note' ? (
+          /* FOCUS VIEW B: Note-only Fullscreen Editor */
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F6]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <FileText className="h-4 w-4 shrink-0 text-[#2B4C7E]" />
+                <span className="font-editorial shrink-0 font-semibold text-[#1B1A18]">
+                  ノート集中モード
+                </span>
+                {currentDeckNotes.length > 0 && (
+                  <select
+                    value={activeNodeContext?.node.id ?? ''}
+                    onChange={(e) => setSelectedNodeId(e.target.value || null)}
+                    aria-label="表示するノートを切替"
+                    className="max-w-[280px] truncate border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 text-xs text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none cursor-pointer"
+                  >
+                    {currentDeckNotes.map((item) => (
+                      <option key={item.node.id} value={item.node.id}>
+                        {item.node.title || '無題のノート'}（{item.sectionHeading}）
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetSec = currentDeck.sections[0];
+                    const targetClaim = targetSec?.claims[0];
+                    if (targetSec && targetClaim) {
+                      addChildNode(targetSec.id, targetClaim.id);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2.5 py-1 text-[11px] text-[#1B1A18] hover:border-[#1B1A18] cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  新規ノート
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFocusMode('normal')}
+                  className="border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1 text-[11px] text-[#5C5850] hover:text-[#1B1A18] cursor-pointer"
+                >
+                  構成へ戻る
+                </button>
+              </div>
+            </div>
+
+            {activeNodeContext ? (
+              <div className="flex min-h-0 min-w-0 flex-1">
+                <EvidencePanel
+                  key={activeNodeContext.node.id}
+                  claim={activeNodeContext.claim}
+                  node={activeNodeContext.node}
+                  macros={document.macros}
+                  editorSettings={editorSettings}
+                  zoomPercent={zoomPercent}
+                  expanded={true}
+                  onToggleExpand={() => setFocusMode('normal')}
+                  onUpdateNode={(patch) =>
+                    updateChildNode(
+                      activeNodeContext.sectionId,
+                      activeNodeContext.claim.id,
+                      activeNodeContext.node.id,
+                      patch
+                    )
+                  }
+                  onPromoteFormulaToClaim={(formula) => {
+                    updateClaim(
+                      activeNodeContext.sectionId,
+                      activeNodeContext.claim.id,
+                      { keyFormula: formula }
+                    );
+                    notify('ノートの数式を親主張の代表数式へ反映しました');
+                  }}
+                  onDeleteNode={() => {
+                    deleteChild(
+                      activeNodeContext.sectionId,
+                      activeNodeContext.claim.id,
+                      activeNodeContext.node.id
+                    );
+                    setSelectedNodeId(null);
+                  }}
+                  onClose={() => setFocusMode('normal')}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-xs text-[#6E6A63]">
+                <p>この構成にはまだノートがありません。</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetSec = currentDeck.sections[0];
+                    const targetClaim = targetSec?.claims[0];
+                    if (targetSec && targetClaim) {
+                      addChildNode(targetSec.id, targetClaim.id);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs text-[#FAF9F6] hover:bg-[#33312D] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  最初のノートを作成して書き始める
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
         <div
           ref={splitContainerRef}
           className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${
@@ -2078,6 +2387,10 @@ export default function DocumentEditorView({
           {/* Deck Paper Sheet (hidden only when Node is explicitly expanded to full view) */}
           {!(activeNodeContext && nodeExpanded) && (
             <main
+              ref={deckScrollRef}
+              onScroll={(e) => {
+                scrollTopByDeckRef.current[currentDeck.id] = e.currentTarget.scrollTop;
+              }}
               style={
                 activeNodeContext
                   ? isWide
@@ -2402,6 +2715,7 @@ export default function DocumentEditorView({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Modals */}
