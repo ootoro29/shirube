@@ -530,18 +530,18 @@ export default function ShirubeApp() {
 
   const handleOpenDemo = async (demoId: string) => {
     const freshCopy = createSampleCopy(demoId);
-    await saveDocument(freshCopy);
     setLinkedDirHandle(null);
     setActiveDoc(freshCopy);
-    void refreshDocuments();
+    setDocuments((prev) => [freshCopy, ...prev.filter((d) => d.id !== freshCopy.id)]);
+    void saveDocument(freshCopy).then(() => refreshDocuments());
   };
 
   const handleCreateDocument = async (title: string) => {
     const doc = createEmptyDocument(title);
-    await saveDocument(doc);
     setLinkedDirHandle(null);
     setActiveDoc(doc);
-    void refreshDocuments();
+    setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
+    void saveDocument(doc).then(() => refreshDocuments());
   };
 
   const handleDuplicateDocument = async (source: ShirubeDocument) => {
@@ -572,9 +572,10 @@ export default function ShirubeApp() {
     imported: ShirubeDocument,
     dirHandle: FsDirectoryHandleLike | null = null
   ) => {
-    await saveDocument(imported);
     setLinkedDirHandle(dirHandle);
     setActiveDoc(imported);
+    setDocuments((prev) => [imported, ...prev.filter((d) => d.id !== imported.id)]);
+    void saveDocument(imported).then(() => refreshDocuments());
     if (dirHandle) {
       const record: DirectoryBindingRecord = {
         docId: imported.id,
