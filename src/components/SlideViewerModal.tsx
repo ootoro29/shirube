@@ -27,7 +27,7 @@ export default function SlideViewerModal({
   onClose,
 }: SlideViewerModalProps) {
   const [deckPath, setDeckPath] = useState<string[]>([rootDeck.id]);
-  const [slideIndex, setSlideIndex] = useState(0);
+  const [slideIndexByDeck, setSlideIndexByDeck] = useState<Record<string, number>>({});
   const [hoveredClaimId, setHoveredClaimId] = useState<string | null>(null);
   const [pinnedClaimId, setPinnedClaimId] = useState<string | null>(null);
   const [activeNode, setActiveNode] = useState<{
@@ -41,24 +41,46 @@ export default function SlideViewerModal({
   );
   const currentDeck = trail[trail.length - 1];
   const sections = currentDeck.sections;
-  const safeIndex = Math.min(slideIndex, Math.max(0, sections.length - 1));
+  const rawSlideIndex = slideIndexByDeck[currentDeck.id] ?? 0;
+  const safeIndex = Math.min(rawSlideIndex, Math.max(0, sections.length - 1));
   const currentSection = sections[safeIndex];
+
+  const setCurrentSlideIndex = (updater: number | ((prev: number) => number)) => {
+    setSlideIndexByDeck((prev) => {
+      const current = Math.min(prev[currentDeck.id] ?? 0, Math.max(0, sections.length - 1));
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      const clamped = Math.max(0, Math.min(sections.length - 1, next));
+      return { ...prev, [currentDeck.id]: clamped };
+    });
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        setSlideIndex((i) => Math.min(sections.length - 1, i + 1));
+        setSlideIndexByDeck((prev) => {
+          const curr = prev[currentDeck.id] ?? 0;
+          return {
+            ...prev,
+            [currentDeck.id]: Math.min(sections.length - 1, curr + 1),
+          };
+        });
         setActiveNode(null);
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        setSlideIndex((i) => Math.max(0, i - 1));
+        setSlideIndexByDeck((prev) => {
+          const curr = prev[currentDeck.id] ?? 0;
+          return {
+            ...prev,
+            [currentDeck.id]: Math.max(0, curr - 1),
+          };
+        });
         setActiveNode(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sections.length, onClose]);
+  }, [currentDeck.id, sections.length, onClose]);
 
   if (!currentSection) return null;
 
@@ -73,9 +95,14 @@ export default function SlideViewerModal({
               <button
                 type="button"
                 onClick={() => {
+                  // Preserve current slide index and restore the target ancestor's saved slide index
+                  setSlideIndexByDeck((prev) => ({
+                    ...prev,
+                    [currentDeck.id]: safeIndex,
+                  }));
                   setDeckPath(trail.slice(0, idx + 1).map((t) => t.id));
-                  setSlideIndex(0);
                   setActiveNode(null);
+                  setPinnedClaimId(null);
                 }}
                 className={`font-editorial truncate text-sm cursor-pointer ${
                   idx === trail.length - 1
@@ -204,8 +231,13 @@ export default function SlideViewerModal({
                                   node: child,
                                 });
                               } else {
+                                // Save parent's current slide index before drilling into child deck
+                                setSlideIndexByDeck((prev) => ({
+                                  ...prev,
+                                  [currentDeck.id]: safeIndex,
+                                  [child.id]: 0,
+                                }));
                                 setDeckPath([...trail.map((t) => t.id), child.id]);
-                                setSlideIndex(0);
                                 setActiveNode(null);
                                 setPinnedClaimId(null);
                               }
@@ -234,7 +266,7 @@ export default function SlideViewerModal({
               type="button"
               disabled={safeIndex === 0}
               onClick={() => {
-                setSlideIndex((i) => Math.max(0, i - 1));
+                setCurrentSlideIndex((i) => Math.max(0, i - 1));
                 setActiveNode(null);
                 setPinnedClaimId(null);
               }}
@@ -252,7 +284,7 @@ export default function SlideViewerModal({
               type="button"
               disabled={safeIndex >= sections.length - 1}
               onClick={() => {
-                setSlideIndex((i) => Math.min(sections.length - 1, i + 1));
+                setCurrentSlideIndex((i) => Math.min(sections.length - 1, i + 1));
                 setActiveNode(null);
                 setPinnedClaimId(null);
               }}
