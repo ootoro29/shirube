@@ -98,7 +98,7 @@ import type { SearchHit } from '@/lib/search';
 import ShirubeLogo from './ShirubeLogo';
 import SlideViewerModal from './SlideViewerModal';
 import SmartMarkdownTextarea from './SmartMarkdownTextarea';
-import TreeOutlineDrawer from './TreeOutlineDrawer';
+import TreeVisualizerModal from './TreeVisualizerModal';
 
 const ZOOM_STEPS = [75, 85, 90, 100, 110, 120, 130, 140, 150];
 const ZOOM_STORAGE_KEY = 'shirube-editor-zoom';
@@ -965,6 +965,8 @@ export default function DocumentEditorView({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showScratchpad, setShowScratchpad] = useState(false);
   const [focusMode, setFocusMode] = useState<'normal' | 'note' | 'scratchpad'>('normal');
+  const [showNoteSidebar, setShowNoteSidebar] = useState(true);
+  const [noteSidebarQuery, setNoteSidebarQuery] = useState('');
   const [alwaysShowChildren, setAlwaysShowChildren] = useState(false);
   const [agentInitialDraft, setAgentInitialDraft] = useState<string | null>(null);
   const [showAgentChat, setShowAgentChat] = useState(false);
@@ -1140,6 +1142,51 @@ export default function DocumentEditorView({
     return list;
   }, [currentDeck]);
 
+  // All notes across the entire document (including nested sub-Decks) for the Note Explorer Sidebar
+  const allDocumentNotes = useMemo(() => {
+    const list: Array<{
+      deckId: string;
+      deckTitle: string;
+      deckPath: string[];
+      sectionHeading: string;
+      node: NodeItem;
+    }> = [];
+    const walk = (deck: DeckItem, path: string[]) => {
+      const deckTitle = deck.title.trim() || '無題の構成';
+      for (const sec of deck.sections) {
+        const sectionHeading = sec.heading.trim() || '無題のセクション';
+        for (const claim of sec.claims) {
+          for (const ch of claim.children) {
+            if (ch.kind === 'node') {
+              list.push({
+                deckId: deck.id,
+                deckTitle,
+                deckPath: path,
+                sectionHeading,
+                node: ch,
+              });
+            } else {
+              walk(ch, [...path, ch.id]);
+            }
+          }
+        }
+      }
+    };
+    walk(document.root, [document.root.id]);
+    return list;
+  }, [document.root]);
+
+  const filteredDocumentNotes = useMemo(() => {
+    const q = noteSidebarQuery.trim().toLowerCase();
+    if (!q) return allDocumentNotes;
+    return allDocumentNotes.filter(
+      (item) =>
+        item.node.title.toLowerCase().includes(q) ||
+        item.sectionHeading.toLowerCase().includes(q) ||
+        item.deckTitle.toLowerCase().includes(q)
+    );
+  }, [allDocumentNotes, noteSidebarQuery]);
+
   // Direct notes list formatted for EvidencePanel note-to-note navigation
   const deckNoteLinks = useMemo(
     () =>
@@ -1288,8 +1335,13 @@ export default function DocumentEditorView({
 
   const enterNoteFocusMode = () => {
     saveCurrentDeckScroll();
-    if (!selectedNodeId && currentDeckNotes.length > 0) {
-      setSelectedNodeId(currentDeckNotes[0].node.id);
+    if (!selectedNodeId) {
+      if (currentDeckNotes.length > 0) {
+        setSelectedNodeId(currentDeckNotes[0].node.id);
+      } else if (allDocumentNotes.length > 0) {
+        setDeckPath(allDocumentNotes[0].deckPath);
+        setSelectedNodeId(allDocumentNotes[0].node.id);
+      }
     }
     setFocusMode('note');
   };
@@ -1371,6 +1423,11 @@ export default function DocumentEditorView({
         if (key === 's') {
           e.preventDefault();
           setShowSlideViewer(true);
+          return;
+        }
+        if (key === 't') {
+          e.preventDefault();
+          setShowTreeDrawer((v) => !v);
           return;
         }
         if (
@@ -2124,6 +2181,7 @@ export default function DocumentEditorView({
           <button
             type="button"
             onClick={() => setShowTreeDrawer((v) => !v)}
+            title={`木構造マップを開く (${fk({ alt: true, key: 'T' })})`}
             className={`inline-flex items-center gap-1 transition cursor-pointer ${
               showTreeDrawer
                 ? 'font-medium text-[#2B4C7E]'
@@ -2451,22 +2509,8 @@ export default function DocumentEditorView({
         </nav>
       )}
 
-      {/* Main Body: Optional Tree Drawer + Responsive Split (Side-by-side on wide, Top/Bottom on half-screen) */}
+      {/* Main Body: Responsive Split (Side-by-side on wide, Top/Bottom on half-screen) */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {showTreeDrawer && (
-          <TreeOutlineDrawer
-            root={document.root}
-            currentDeckId={currentDeck.id}
-            selectedNodeId={selectedNodeId}
-            onNavigateDeck={(path) => {
-              navigateDeckPath(path, null);
-            }}
-            onNavigateNode={(path, nodeId) => {
-              navigateDeckPath(path, nodeId);
-            }}
-            onClose={() => setShowTreeDrawer(false)}
-          />
-        )}
 
         {/* VIEW A: Scratchpad Split Editor */}
         {focusMode === 'scratchpad' ? (
@@ -2557,16 +2601,25 @@ export default function DocumentEditorView({
             </div>
           </div>
         ) : focusMode === 'note' ? (
-          /* VIEW B: Full-width Note Editor (calm minimal bar; note switcher lives cleanly inside EvidencePanel) */
+          /* VIEW B: Full-width Note Editor with collapsible all-document Note Picker Sidebar */
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F6]">
-            <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-4 py-1.5 text-xs sm:px-5">
               <div className="flex min-w-0 items-center gap-2 text-[#6E6A63]">
-                <FileText className="h-3.5 w-3.5 shrink-0 text-[#2B4C7E]" />
-                <span className="font-editorial truncate text-[#1B1A18]">
+                <button
+                  type="button"
+                  onClick={() => setShowNoteSidebar((v) => !v)}
+                  title="ノート一覧サイドバーを表示 / 隠す"
+                  className={`inline-flex shrink-0 items-center gap-1 border px-2 py-0.5 text-[11px] transition cursor-pointer ${
+                    showNoteSidebar
+                      ? 'border-[#2B4C7E]/40 bg-[#2B4C7E]/8 font-medium text-[#2B4C7E]'
+                      : 'border-[#E6E2D8] bg-white text-[#5C5850] hover:border-[#1B1A18] hover:text-[#1B1A18]'
+                  }`}
+                >
+                  <FileText className="h-3 w-3" />
+                  <span>ノート一覧 ({allDocumentNotes.length})</span>
+                </button>
+                <span className="font-editorial hidden truncate text-[#1B1A18] sm:inline">
                   {currentDeck.title || '無題の文書'}
-                </span>
-                <span className="text-[11px] text-[#9E9990]">
-                  · ノート {currentDeckNotes.length} 件
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -2594,69 +2647,141 @@ export default function DocumentEditorView({
               </div>
             </div>
 
-            {activeNodeContext ? (
-              <div className="flex min-h-0 min-w-0 flex-1">
-                <EvidencePanel
-                  key={activeNodeContext.node.id}
-                  claim={activeNodeContext.claim}
-                  node={activeNodeContext.node}
-                  deckNotes={deckNoteLinks}
-                  onSelectNode={(id) => setSelectedNodeId(id)}
-                  wikilinkCandidates={wikilinkCandidates}
-                  backlinks={activeNodeBacklinks}
-                  onWikilinkClick={handleWikilinkClick}
-                  onSelectBacklink={jumpToWikilinkTarget}
-                  macros={document.macros}
-                  editorSettings={editorSettings}
-                  zoomPercent={zoomPercent}
-                  expanded={true}
-                  onToggleExpand={() => setFocusMode('normal')}
-                  onUpdateNode={(patch) =>
-                    updateChildNode(
-                      activeNodeContext.sectionId,
-                      activeNodeContext.claim.id,
-                      activeNodeContext.node.id,
-                      patch
-                    )
-                  }
-                  onPromoteFormulaToClaim={(formula) => {
-                    updateClaim(
-                      activeNodeContext.sectionId,
-                      activeNodeContext.claim.id,
-                      { keyFormula: formula }
-                    );
-                    notify('ノートの数式を見出し数式へ反映しました');
-                  }}
-                  onDeleteNode={() => {
-                    deleteChild(
-                      activeNodeContext.sectionId,
-                      activeNodeContext.claim.id,
-                      activeNodeContext.node.id
-                    );
-                    setSelectedNodeId(null);
-                  }}
-                  onClose={() => setFocusMode('normal')}
-                />
-              </div>
-            ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-xs text-[#6E6A63]">
-                <p>まだノートがありません。</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetSec = currentDeck.sections[0];
-                    const targetClaim = targetSec?.claims[0];
-                    if (targetSec && targetClaim) {
-                      addChildNode(targetSec.id, targetClaim.id);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs text-[#FAF9F6] hover:bg-[#33312D] cursor-pointer"
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              {/* Collapsible Note Picker Sidebar */}
+              {showNoteSidebar && (
+                <aside
+                  aria-label="ノート一覧"
+                  className="flex w-56 shrink-0 flex-col border-r border-[#E6E2D8] bg-[#FAF9F6] sm:w-64"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  最初のノートを作成する
-                </button>
-              </div>
-            )}
+                  <div className="border-b border-[#E6E2D8] p-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#9E9990]" />
+                      <input
+                        type="text"
+                        value={noteSidebarQuery}
+                        onChange={(e) => setNoteSidebarQuery(e.target.value)}
+                        placeholder="ノートを検索..."
+                        className="w-full border border-[#E6E2D8] bg-white py-1 pl-6 pr-2 text-[11px] text-[#1B1A18] placeholder:text-[#9E9990] focus:border-[#1B1A18] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto py-1.5">
+                    {filteredDocumentNotes.length === 0 ? (
+                      <p className="px-3 py-4 text-center text-[11px] text-[#8F8A80]">
+                        該当するノートがありません
+                      </p>
+                    ) : (
+                      filteredDocumentNotes.map((item) => {
+                        const isSelected = activeNodeContext?.node.id === item.node.id;
+                        return (
+                          <button
+                            key={item.node.id}
+                            type="button"
+                            onClick={() => {
+                              setDeckPath(item.deckPath);
+                              setSelectedNodeId(item.node.id);
+                            }}
+                            className={`flex w-full flex-col gap-0.5 border-l-2 px-3 py-2 text-left transition cursor-pointer ${
+                              isSelected
+                                ? 'border-[#2B4C7E] bg-white font-medium text-[#2B4C7E]'
+                                : 'border-transparent text-[#1B1A18] hover:bg-white/70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <FileText
+                                className={`h-3 w-3 shrink-0 ${
+                                  isSelected ? 'text-[#2B4C7E]' : 'text-[#8F8A80]'
+                                }`}
+                              />
+                              <span className="truncate text-xs">
+                                {item.node.title || '無題のノート'}
+                              </span>
+                              <span
+                                title={item.node.status === 'verified' ? '完了' : '下書き'}
+                                className={`ml-auto h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  item.node.status === 'verified'
+                                    ? 'bg-[#2C5E47]'
+                                    : 'bg-[#B07D36]'
+                                }`}
+                              />
+                            </div>
+                            <span className="truncate pl-4 text-[10px] text-[#8F8A80]">
+                              {item.deckPath.length > 1 ? `${item.deckTitle} / ` : ''}
+                              {item.sectionHeading}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </aside>
+              )}
+
+              {activeNodeContext ? (
+                <div className="flex min-h-0 min-w-0 flex-1">
+                  <EvidencePanel
+                    key={activeNodeContext.node.id}
+                    claim={activeNodeContext.claim}
+                    node={activeNodeContext.node}
+                    deckNotes={deckNoteLinks}
+                    onSelectNode={(id) => setSelectedNodeId(id)}
+                    wikilinkCandidates={wikilinkCandidates}
+                    backlinks={activeNodeBacklinks}
+                    onWikilinkClick={handleWikilinkClick}
+                    onSelectBacklink={jumpToWikilinkTarget}
+                    macros={document.macros}
+                    editorSettings={editorSettings}
+                    zoomPercent={zoomPercent}
+                    expanded={true}
+                    onToggleExpand={() => setFocusMode('normal')}
+                    onUpdateNode={(patch) =>
+                      updateChildNode(
+                        activeNodeContext.sectionId,
+                        activeNodeContext.claim.id,
+                        activeNodeContext.node.id,
+                        patch
+                      )
+                    }
+                    onPromoteFormulaToClaim={(formula) => {
+                      updateClaim(
+                        activeNodeContext.sectionId,
+                        activeNodeContext.claim.id,
+                        { keyFormula: formula }
+                      );
+                      notify('ノートの数式を見出し数式へ反映しました');
+                    }}
+                    onDeleteNode={() => {
+                      deleteChild(
+                        activeNodeContext.sectionId,
+                        activeNodeContext.claim.id,
+                        activeNodeContext.node.id
+                      );
+                      setSelectedNodeId(null);
+                    }}
+                    onClose={() => setFocusMode('normal')}
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-xs text-[#6E6A63]">
+                  <p>まだノートがありません。</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetSec = currentDeck.sections[0];
+                      const targetClaim = targetSec?.claims[0];
+                      if (targetSec && targetClaim) {
+                        addChildNode(targetSec.id, targetClaim.id);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs text-[#FAF9F6] hover:bg-[#33312D] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    最初のノートを作成する
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         ) : (
         <div
@@ -3060,6 +3185,25 @@ export default function DocumentEditorView({
           document={document}
           onSelectHit={handleSelectSearchHit}
           onClose={() => setShowQuickSearch(false)}
+        />
+      )}
+
+      {showTreeDrawer && (
+        <TreeVisualizerModal
+          root={document.root}
+          currentDeckId={currentDeck.id}
+          selectedNodeId={selectedNodeId}
+          onNavigateDeck={(path) => {
+            navigateDeckPath(path, null);
+          }}
+          onNavigateNode={(path, nodeId) => {
+            saveCurrentDeckScroll();
+            setDeckPath(path);
+            setSelectedNodeId(nodeId);
+            setNodeExpanded(false);
+            if (focusMode === 'scratchpad') setFocusMode('normal');
+          }}
+          onClose={() => setShowTreeDrawer(false)}
         />
       )}
 
