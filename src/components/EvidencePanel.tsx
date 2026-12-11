@@ -48,6 +48,22 @@ interface EvidencePanelProps {
   onClose: () => void;
 }
 
+const NOTE_MODE_STORAGE_KEY = 'shirube-note-panel-mode';
+
+function loadPreferredNoteMode(hasContent: boolean): PanelMode {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem(NOTE_MODE_STORAGE_KEY);
+      if (saved === 'read' || saved === 'split' || saved === 'write') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return hasContent ? 'read' : 'write';
+}
+
 export default function EvidencePanel({
   claim,
   node,
@@ -60,11 +76,19 @@ export default function EvidencePanel({
   onDeleteNode,
   onClose,
 }: EvidencePanelProps) {
-  const [mode, setMode] = useState<PanelMode>(() =>
-    node.content.trim() || (node.images && node.images.length > 0)
-      ? 'read'
-      : 'write'
+  const [mode, setModeState] = useState<PanelMode>(() =>
+    loadPreferredNoteMode(
+      Boolean(node.content.trim() || (node.images && node.images.length > 0))
+    )
   );
+  const setMode = (next: PanelMode) => {
+    setModeState(next);
+    try {
+      window.localStorage.setItem(NOTE_MODE_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
   const [codeLang, setCodeLang] = useState('python');
   const [showDiagramStudio, setShowDiagramStudio] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -110,6 +134,21 @@ export default function EvidencePanel({
   const handleInsertAlignedMath = () => {
     if (mode === 'read') setMode('write');
     insertAtCursor(`\n$$\n\\begin{aligned}\nA &= B \\\\\n&= C\n\\end{aligned}\n$$\n`);
+  };
+
+  const handleInsertTheoremBox = () => {
+    if (mode === 'read') setMode('write');
+    insertAtCursor(`\n> **定理 / 定義.** ここに命題・定義を記述する。\n\n`);
+  };
+
+  const handleInsertProofTemplate = () => {
+    if (mode === 'read') setMode('write');
+    insertAtCursor(`\n**証明.**\n\n仮定より、\n\n$$\n\n$$\n\nよって示された。 $\\blacksquare$\n`);
+  };
+
+  const handleInsertReference = () => {
+    if (mode === 'read') setMode('write');
+    insertAtCursor(`\n- [文献タイトル](https://) — 要点メモ\n`);
   };
 
   const handleAddImageFiles = async (files: FileList | File[]) => {
@@ -253,6 +292,30 @@ export default function EvidencePanel({
             >
               <Sigma className="h-3 w-3" />
               <span>aligned</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertTheoremBox}
+              title="定義・定理の引用枠を挿入"
+              className="border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              定義/定理
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertProofTemplate}
+              title="証明テンプレート（仮定→数式→■）を挿入"
+              className="border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              証明枠
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertReference}
+              title="参考文献リンク行を挿入"
+              className="border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              文献
             </button>
             <input
               ref={imageInputRef}

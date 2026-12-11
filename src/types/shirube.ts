@@ -45,6 +45,8 @@ export interface ClaimItem {
   keyBullets?: string;
   /** 骨格に添える任意の画像・図（個数無制限） */
   images?: ImageAttachment[];
+  /** 復習時に重点確認するための「要復習」フラグ */
+  needsReview?: boolean;
   /** このトピックセンテンスに紐づく子（0個以上の Deck または Node） */
   children: TreeChild[];
 }
@@ -62,6 +64,8 @@ export interface ShirubeDocument {
   /** スキーマバージョン（将来のデータ移行用） */
   schemaVersion?: number;
   isDemo: boolean;
+  /** ランチャーで上部に固定表示するピン留めフラグ */
+  pinned?: boolean;
   updatedAt: string;
   macros: Record<string, string>;
   /** ルートは必ず Deck */

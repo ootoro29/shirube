@@ -2,8 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  Bookmark,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   FileText,
   Folder,
   X,
@@ -18,18 +22,23 @@ import MarkdownPreview from './MarkdownPreview';
 interface SlideViewerModalProps {
   rootDeck: DeckItem;
   macros: Record<string, string>;
+  onToggleClaimReview?: (deckId: string, claimId: string) => void;
   onClose: () => void;
 }
 
 export default function SlideViewerModal({
   rootDeck,
   macros,
+  onToggleClaimReview,
   onClose,
 }: SlideViewerModalProps) {
   const [deckPath, setDeckPath] = useState<string[]>([rootDeck.id]);
   const [slideIndexByDeck, setSlideIndexByDeck] = useState<Record<string, number>>({});
   const [hoveredClaimId, setHoveredClaimId] = useState<string | null>(null);
   const [pinnedClaimId, setPinnedClaimId] = useState<string | null>(null);
+  const [recallMode, setRecallMode] = useState(false);
+  const [revealedClaimIds, setRevealedClaimIds] = useState<Record<string, boolean>>({});
+  const [onlyReviewFilter, setOnlyReviewFilter] = useState(false);
   const [activeNode, setActiveNode] = useState<{
     topicSentence: string;
     node: NodeItem;
@@ -40,10 +49,27 @@ export default function SlideViewerModal({
     [rootDeck, deckPath]
   );
   const currentDeck = trail[trail.length - 1];
-  const sections = currentDeck.sections;
+  const allSections = currentDeck.sections;
+  const reviewSections = useMemo(
+    () => allSections.filter((s) => s.claims.some((c) => c.needsReview)),
+    [allSections]
+  );
+  const sections =
+    onlyReviewFilter && reviewSections.length > 0 ? reviewSections : allSections;
   const rawSlideIndex = slideIndexByDeck[currentDeck.id] ?? 0;
   const safeIndex = Math.min(rawSlideIndex, Math.max(0, sections.length - 1));
   const currentSection = sections[safeIndex];
+
+  const handleGoParentDeck = React.useCallback(() => {
+    if (trail.length <= 1) return;
+    setSlideIndexByDeck((prev) => ({
+      ...prev,
+      [currentDeck.id]: safeIndex,
+    }));
+    setDeckPath(trail.slice(0, -1).map((t) => t.id));
+    setActiveNode(null);
+    setPinnedClaimId(null);
+  }, [trail, currentDeck.id, safeIndex]);
 
   const setCurrentSlideIndex = (updater: number | ((prev: number) => number)) => {
     setSlideIndexByDeck((prev) => {
@@ -52,12 +78,28 @@ export default function SlideViewerModal({
       const clamped = Math.max(0, Math.min(sections.length - 1, next));
       return { ...prev, [currentDeck.id]: clamped };
     });
+    setRevealedClaimIds({});
   };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
       if (e.key === 'Escape') {
         onClose();
+      } else if (e.key === 'Backspace' && trail.length > 1) {
+        e.preventDefault();
+        handleGoParentDeck();
+      } else if (e.key === ' ' && recallMode && currentSection) {
+        e.preventDefault();
+        // Reveal next hidden claim on this slide
+        const nextHidden = currentSection.claims.find(
+          (c) => !revealedClaimIds[c.id]
+        );
+        if (nextHidden) {
+          setRevealedClaimIds((prev) => ({ ...prev, [nextHidden.id]: true }));
+        }
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         setSlideIndexByDeck((prev) => {
           const curr = prev[currentDeck.id] ?? 0;
@@ -66,6 +108,7 @@ export default function SlideViewerModal({
             [currentDeck.id]: Math.min(sections.length - 1, curr + 1),
           };
         });
+        setRevealedClaimIds({});
         setActiveNode(null);
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         setSlideIndexByDeck((prev) => {
@@ -75,12 +118,22 @@ export default function SlideViewerModal({
             [currentDeck.id]: Math.max(0, curr - 1),
           };
         });
+        setRevealedClaimIds({});
         setActiveNode(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentDeck.id, sections.length, onClose]);
+  }, [
+    currentDeck.id,
+    sections.length,
+    onClose,
+    trail.length,
+    handleGoParentDeck,
+    recallMode,
+    currentSection,
+    revealedClaimIds,
+  ]);
 
   if (!currentSection) return null;
 
@@ -120,14 +173,58 @@ export default function SlideViewerModal({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex items-center gap-1 text-xs text-[#D5D0C7] hover:text-white cursor-pointer"
-        >
-          <X className="h-4 w-4" />
-          閉じる
-        </button>
+        <div className="flex shrink-0 items-center gap-2.5 text-xs">
+          {trail.length > 1 && (
+            <button
+              type="button"
+              onClick={handleGoParentDeck}
+              title="親構成の元のスライドへ戻る (Backspace)"
+              className="inline-flex items-center gap-1 border border-[#4A4741] bg-[#262522] px-2 py-0.5 text-[11px] text-[#E8E4DC] transition hover:border-white hover:text-white cursor-pointer"
+            >
+              <ArrowLeft className="h-3 w-3" />
+              親へ戻る
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setRecallMode((v) => !v);
+              setRevealedClaimIds({});
+            }}
+            title="数式・補足を隠して思い出しテストを行う（Space で答え表示）"
+            className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] transition cursor-pointer ${
+              recallMode
+                ? 'border-[#7AA2DF] bg-[#2B4C7E] text-white'
+                : 'border-[#3D3B36] text-[#C8C3B9] hover:border-[#8F8A80] hover:text-white'
+            }`}
+          >
+            {recallMode ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+            復習モード
+          </button>
+          {reviewSections.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlyReviewFilter((v) => !v)}
+              title="要復習マークのあるスライドのみ表示"
+              className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] transition cursor-pointer ${
+                onlyReviewFilter
+                  ? 'border-[#D4A154] bg-[#8A5A12] text-white'
+                  : 'border-[#3D3B36] text-[#C8C3B9] hover:border-[#8F8A80] hover:text-white'
+              }`}
+            >
+              <Bookmark className="h-3 w-3" />
+              要復習 ({reviewSections.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1 text-xs text-[#D5D0C7] hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+            閉じる
+          </button>
+        </div>
       </div>
 
       {/* Main Split Canvas (horizontal on wide, vertical on half-screen) */}
@@ -180,38 +277,88 @@ export default function SlideViewerModal({
                           __html: sentenceHtml || '（未入力の主張）',
                         }}
                       />
-                      {counts.total > 0 && (
-                        <span className="mt-1 shrink-0 font-mono text-[11px] text-[#8F8A80]">
-                          {counts.decks > 0 && `構成 ${counts.decks}`}
-                          {counts.decks > 0 && counts.nodes > 0 && ' · '}
-                          {counts.nodes > 0 && `ノート ${counts.nodes}`}
-                        </span>
-                      )}
+                      <div className="mt-1 flex shrink-0 items-center gap-2">
+                        {onToggleClaimReview && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleClaimReview(currentDeck.id, claim.id);
+                            }}
+                            title={
+                              claim.needsReview
+                                ? '要復習マークを外す'
+                                : '要復習マークをつける'
+                            }
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] transition cursor-pointer ${
+                              claim.needsReview
+                                ? 'bg-[#B7791F]/15 font-medium text-[#8A5A12]'
+                                : 'text-[#A6A198] hover:text-[#1B1A18]'
+                            }`}
+                          >
+                            <Bookmark className="h-3 w-3" />
+                            {claim.needsReview && <span>要復習</span>}
+                          </button>
+                        )}
+                        {counts.total > 0 && (
+                          <span className="font-mono text-[11px] text-[#8F8A80]">
+                            {counts.decks > 0 && `構成 ${counts.decks}`}
+                            {counts.decks > 0 && counts.nodes > 0 && ' · '}
+                            {counts.nodes > 0 && `ノート ${counts.nodes}`}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    {formulaHtml && (
-                      <div
-                        className="shirube-formula mt-3 text-[#2C2A27]"
-                        dangerouslySetInnerHTML={{ __html: formulaHtml }}
-                      />
-                    )}
-
-                    {claim.keyCode && claim.keyCode.code.trim() && (
+                    {recallMode && !revealedClaimIds[claim.id] ? (
                       <div className="mt-3" onClick={(e) => e.stopPropagation()}>
-                        <CodeBlockView snippet={claim.keyCode} />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedClaimIds((prev) => ({
+                              ...prev,
+                              [claim.id]: true,
+                            }))
+                          }
+                          className="inline-flex items-center gap-1.5 border border-dashed border-[#CFC9BC] bg-white/80 px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          数式・補足・根拠を表示（Space）
+                        </button>
                       </div>
-                    )}
+                    ) : (
+                      <>
+                        {formulaHtml && (
+                          <div
+                            className="shirube-formula mt-3 text-[#2C2A27]"
+                            dangerouslySetInnerHTML={{ __html: formulaHtml }}
+                          />
+                        )}
 
-                    {claim.keyBullets && claim.keyBullets.trim() && (
-                      <div className="mt-3 text-sm" onClick={(e) => e.stopPropagation()}>
-                        <MarkdownPreview markdown={claim.keyBullets} macros={macros} />
-                      </div>
-                    )}
+                        {claim.keyCode && claim.keyCode.code.trim() && (
+                          <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                            <CodeBlockView snippet={claim.keyCode} />
+                          </div>
+                        )}
 
-                    {claim.images && claim.images.length > 0 && (
-                      <div className="mt-3" onClick={(e) => e.stopPropagation()}>
-                        <ImageGallery images={claim.images} />
-                      </div>
+                        {claim.keyBullets && claim.keyBullets.trim() && (
+                          <div
+                            className="mt-3 text-sm"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <MarkdownPreview
+                              markdown={claim.keyBullets}
+                              macros={macros}
+                            />
+                          </div>
+                        )}
+
+                        {claim.images && claim.images.length > 0 && (
+                          <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                            <ImageGallery images={claim.images} />
+                          </div>
+                        )}
+                      </>
                     )}
 
                     {/* Children are hidden by default and revealed on hover/click */}
