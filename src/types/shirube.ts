@@ -80,6 +80,18 @@ export interface PaperReference {
   addedAt: string;
 }
 
+export interface ScratchpadConversionRecord {
+  id: string;
+  timestamp: string;
+  mode: 'mechanical' | 'claims' | 'note';
+  scope: 'selection' | 'full';
+  sourcePreview: string;
+  addedSections: number;
+  addedClaims: number;
+  addedNotes: number;
+  reverted?: boolean;
+}
+
 export interface ShirubeDocument {
   id: string;
   /** スキーマバージョン（将来のデータ移行用） */
@@ -87,8 +99,10 @@ export interface ShirubeDocument {
   isDemo: boolean;
   /** ランチャーで上部に固定表示するピン留めフラグ */
   pinned?: boolean;
-  /** 勉強中に雑に書き留めて後で主張・ノートへ昇格できる仮メモ（スクラッチパッド） */
+  /** 勉強中に雑に書き留めて後で主張・ノートへ昇格できるメモ帳（スクラッチパッド） */
   scratchpad?: string;
+  /** メモ帳 → 構成・ノートへの変換履歴 */
+  scratchpadHistory?: ScratchpadConversionRecord[];
   /** 文書に紐づく参考文献（BibTeX / arXiv 書誌リスト） */
   references?: PaperReference[];
   updatedAt: string;

@@ -191,6 +191,9 @@ function writeDeckFolderToZip(folder: JSZip, deck: DeckItem, isRoot = false): vo
 export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, string> {
   const files = new Map<string, string>();
   files.set('_macros.json', JSON.stringify(doc.macros, null, 2) + '\n');
+  if (doc.scratchpad && doc.scratchpad.trim()) {
+    files.set('scratchpad.md', doc.scratchpad.trimEnd() + '\n');
+  }
   if (doc.references && doc.references.length > 0) {
     files.set('_references.json', JSON.stringify(doc.references, null, 2) + '\n');
     files.set('references.bib', serializeReferencesToBibtex(doc.references));
@@ -706,6 +709,7 @@ export async function importDocumentFromZip(file: File): Promise<ShirubeDocument
 export function buildDocumentFromFileMap(fileMap: Map<string, string>): ShirubeDocument {
   let macros: Record<string, string> = { ...DEFAULT_MACROS };
   let references: PaperReference[] | undefined;
+  let scratchpad: string | undefined;
 
   for (const [path, text] of fileMap.entries()) {
     if (path === '_macros.json' || path.endsWith('/_macros.json')) {
@@ -721,6 +725,8 @@ export function buildDocumentFromFileMap(fileMap: Map<string, string>): ShirubeD
       } catch {
         // Keep default macros
       }
+    } else if (path === 'scratchpad.md' || path.endsWith('/scratchpad.md')) {
+      scratchpad = text.trimEnd();
     } else if (path === '_references.json' || path.endsWith('/_references.json')) {
       try {
         const parsed = JSON.parse(text);
@@ -753,6 +759,7 @@ export function buildDocumentFromFileMap(fileMap: Map<string, string>): ShirubeD
     isDemo: false,
     updatedAt: new Date().toISOString(),
     macros,
+    ...(scratchpad !== undefined ? { scratchpad } : {}),
     ...(references ? { references } : {}),
     root: rootDeck,
   };

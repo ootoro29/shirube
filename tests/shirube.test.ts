@@ -24,6 +24,7 @@ import {
   parseBibtexEntries,
   serializeReferencesToBibtex,
 } from '@/lib/citations';
+import { convertMarkdownMemoToSections } from '@/lib/scratchpadStructurer';
 
 function makeSampleDoc(): ShirubeDocument {
   return {
@@ -252,4 +253,35 @@ test('citations parser handles arXiv IDs, BibTeX round-trip, Obsidian Literature
   const citedHtml = renderMarkdownToHtml('Transformer は [@vaswani2017attention] で提案された。', {});
   assert.ok(citedHtml.includes('class="shirube-citation"'));
   assert.ok(citedHtml.includes('data-citekey="vaswani2017attention"'));
+});
+
+test('convertMarkdownMemoToSections mechanically structures headings, formulas, short code, and detail notes', () => {
+  const memo = [
+    '# ベルマン方程式',
+    '',
+    '## 価値関数は再帰関係を満たす',
+    '$$',
+    'v_\\pi(s) = \\mathbb{E}[R_{t+1} + \\gamma v_\\pi(S_{t+1})]',
+    '$$',
+    '```python',
+    'v = r + gamma * v_next',
+    '```',
+    '### 導出メモ',
+    'マルコフ性より期待値を分解できる。',
+  ].join('\n');
+
+  const { sections, stats } = convertMarkdownMemoToSections(memo);
+  assert.equal(stats.sections, 1);
+  assert.equal(stats.claims, 1);
+  assert.equal(stats.notes, 1);
+  assert.equal(sections[0].heading, 'ベルマン方程式');
+  assert.equal(sections[0].claims[0].topicSentence, '価値関数は再帰関係を満たす');
+  assert.ok(sections[0].claims[0].keyFormula.includes('v_\\pi(s)'));
+  assert.equal(sections[0].claims[0].keyCode?.language, 'python');
+  const child = sections[0].claims[0].children[0];
+  assert.equal(child.kind, 'node');
+  if (child.kind === 'node') {
+    assert.equal(child.title, '導出メモ');
+    assert.ok(child.content.includes('マルコフ性'));
+  }
 });
