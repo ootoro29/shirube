@@ -12,6 +12,7 @@ import type { DeckItem, NodeItem } from '@/types/shirube';
 import { renderFormulaToHtml, renderInlineMathText } from '@/lib/markdown';
 import { countClaimChildren, resolveDeckTrail } from '@/lib/tree';
 import CodeBlockView from './CodeBlockView';
+import ImageGallery from './ImageGallery';
 import MarkdownPreview from './MarkdownPreview';
 
 interface SlideViewerModalProps {
@@ -104,9 +105,9 @@ export default function SlideViewerModal({
 
       {/* Main Split Canvas (horizontal on wide, vertical on half-screen) */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-        {/* Slide Sheet */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 sm:p-6 md:p-10">
-          <div className="flex h-full max-h-[680px] w-full max-w-4xl flex-col overflow-y-auto bg-[#FAF9F6] px-5 py-6 shadow-2xl sm:px-10 sm:py-10 md:px-14 md:py-12">
+        {/* Slide Sheet — scrollable for structural visualization regardless of content size */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 sm:p-5 md:p-8">
+          <div className="flex h-full max-h-[82vh] w-full max-w-4xl flex-col overflow-y-auto bg-[#FAF9F6] px-5 py-6 shadow-2xl sm:px-10 sm:py-10 md:px-14 md:py-12">
             <p className="font-mono text-xs text-[#8F8A80]">
               {String(safeIndex + 1).padStart(2, '0')}
             </p>
@@ -171,6 +172,18 @@ export default function SlideViewerModal({
                     {claim.keyCode && claim.keyCode.code.trim() && (
                       <div className="mt-3" onClick={(e) => e.stopPropagation()}>
                         <CodeBlockView snippet={claim.keyCode} />
+                      </div>
+                    )}
+
+                    {claim.keyBullets && claim.keyBullets.trim() && (
+                      <div className="mt-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                        <MarkdownPreview markdown={claim.keyBullets} macros={macros} />
+                      </div>
+                    )}
+
+                    {claim.images && claim.images.length > 0 && (
+                      <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                        <ImageGallery images={claim.images} />
                       </div>
                     )}
 
@@ -278,11 +291,17 @@ export default function SlideViewerModal({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
-              {activeNode.node.content.trim() ? (
-                <MarkdownPreview
-                  markdown={activeNode.node.content}
-                  macros={macros}
-                />
+              {activeNode.node.content.trim() ||
+              (activeNode.node.images && activeNode.node.images.length > 0) ? (
+                <div className="space-y-4">
+                  {activeNode.node.content.trim() && (
+                    <MarkdownPreview
+                      markdown={activeNode.node.content}
+                      macros={macros}
+                    />
+                  )}
+                  <ImageGallery images={activeNode.node.images ?? []} />
+                </div>
               ) : (
                 <p className="text-xs text-[#8F8A80]">まだ内容が記述されていません。</p>
               )}

@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  Bot,
   ChevronRight,
   Cloud,
   Download,
@@ -13,11 +14,13 @@ import {
   Folder,
   FolderPlus,
   GitBranch,
+  ImagePlus,
   Minus,
   Plus,
   Presentation,
   Share2,
   Sigma,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -28,7 +31,14 @@ import type {
   ShirubeDocument,
 } from '@/types/shirube';
 import type { CloudAccountState } from '@/lib/cloudAccount';
+import {
+  DEFAULT_EDITOR_SETTINGS,
+  loadEditorSettings,
+  saveEditorSettings,
+  type EditorSettings,
+} from '@/lib/editorSettings';
 import type { ShirubeFeatureConfig } from '@/lib/features';
+import { createImageAttachmentFromFile } from '@/lib/imageUtils';
 import {
   writeDocumentToDirectoryHandle,
   type FsDirectoryHandleLike,
@@ -43,14 +53,19 @@ import {
   resolveDeckTrail,
   updateDeckById,
 } from '@/lib/tree';
+import AgentBridgeModal from './AgentBridgeModal';
 import AttachDeckModal from './AttachDeckModal';
 import CodeBlockView from './CodeBlockView';
+import EditorSettingsModal from './EditorSettingsModal';
 import EvidencePanel from './EvidencePanel';
 import GroupNodesModal from './GroupNodesModal';
+import ImageGallery from './ImageGallery';
 import MacroModal from './MacroModal';
+import MarkdownPreview from './MarkdownPreview';
 import ShareModal from './ShareModal';
 import ShirubeLogo from './ShirubeLogo';
 import SlideViewerModal from './SlideViewerModal';
+import SmartMarkdownTextarea from './SmartMarkdownTextarea';
 import TreeOutlineDrawer from './TreeOutlineDrawer';
 
 const ZOOM_STEPS = [75, 85, 90, 100, 110, 120, 130, 140, 150];
@@ -127,6 +142,7 @@ interface ClaimRowProps {
   total: number;
   selectedNodeId: string | null;
   macros: Record<string, string>;
+  editorSettings: EditorSettings;
   onUpdate: (patch: Partial<ClaimItem>) => void;
   onMove: (dir: -1 | 1) => void;
   onDelete: () => void;
@@ -146,6 +162,7 @@ function ClaimRow({
   total,
   selectedNodeId,
   macros,
+  editorSettings,
   onUpdate,
   onMove,
   onDelete,
@@ -163,8 +180,10 @@ function ClaimRow({
   );
   const [editingFormula, setEditingFormula] = useState(false);
   const [editingCode, setEditingCode] = useState(false);
+  const [editingBullets, setEditingBullets] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pinnedTray, setPinnedTray] = useState(false);
+  const claimImageInputRef = useRef<HTMLInputElement | null>(null);
 
   const renderedSentence = useMemo(
     () => renderInlineMathText(claim.topicSentence, macros),
@@ -204,6 +223,29 @@ function ClaimRow({
       onUpdate({ keyCode: undefined });
     }
   };
+
+  const handleOpenBulletsEditor = () => {
+    if (!claim.keyBullets) {
+      onUpdate({ keyBullets: '- ' });
+    }
+    setEditingBullets(true);
+  };
+
+  const handleCloseBulletsEditor = () => {
+    setEditingBullets(false);
+    if (claim.keyBullets && !claim.keyBullets.replace(/[-*+\s]/g, '').trim()) {
+      onUpdate({ keyBullets: undefined });
+    }
+  };
+
+  const handleAddClaimImages = async (files: FileList | File[]) => {
+    const imgs = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (imgs.length === 0) return;
+    const added = await Promise.all(imgs.map(createImageAttachmentFromFile));
+    onUpdate({ images: [...(claim.images ?? []), ...added] });
+  };
+
+  const claimImages = claim.images ?? [];
 
   return (
     <div
@@ -247,22 +289,30 @@ function ClaimRow({
             />
           )}
 
-          {/* Optional Key Formula */}
+          {/* Optional Key Formula (with LaTeX autocomplete & syntax error check) */}
           {editingFormula ? (
-            <div className="mt-2.5">
-              <input
-                type="text"
+            <div className="mt-2.5 border border-[#CFC9BC] bg-white">
+              <div className="flex items-center justify-between border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
+                <span>代表数式（LaTeX、$$不要 ・ \ で補完）</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingFormula(false)}
+                  className="text-[#1B1A18] hover:underline cursor-pointer"
+                >
+                  完了
+                </button>
+              </div>
+              <SmartMarkdownTextarea
                 autoFocus
+                rows={2}
                 value={claim.keyFormula}
-                onChange={(e) => onUpdate({ keyFormula: e.target.value })}
-                onBlur={() => setEditingFormula(false)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === 'Escape') {
-                    setEditingFormula(false);
-                  }
-                }}
-                placeholder="代表数式（LaTeX、$$不要）"
-                className="w-full border border-[#CFC9BC] bg-white px-2.5 py-1.5 font-mono text-xs text-[#1B1A18] placeholder:text-[#9E9990] focus:border-[#2B4C7E] focus:outline-none"
+                onChange={(next) => onUpdate({ keyFormula: next })}
+                macros={macros}
+                settings={editorSettings}
+                diagnosticMode="formula"
+                onEscape={() => setEditingFormula(false)}
+                placeholder="例: P^\top A P = \Lambda"
+                className="px-2.5 py-1.5 text-xs leading-relaxed"
               />
             </div>
           ) : renderedFormula ? (
@@ -362,6 +412,75 @@ function ClaimRow({
             </div>
           ) : null}
 
+          {/* Optional Bullets Group (1 block per topic sentence) */}
+          {editingBullets ? (
+            <div className="mt-2.5 border border-[#CFC9BC] bg-white">
+              <div className="flex items-center justify-between border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
+                <span>箇条書きのまとまり（Enter で自動継続・Markdown / LaTeX 対応）</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdate({ keyBullets: undefined });
+                      setEditingBullets(false);
+                    }}
+                    className="text-[#8F8A80] hover:text-[#9B2C2C] cursor-pointer"
+                  >
+                    削除
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseBulletsEditor}
+                    className="border border-[#1B1A18] bg-[#1B1A18] px-2 py-0.5 text-[#FAF9F6] cursor-pointer"
+                  >
+                    完了
+                  </button>
+                </div>
+              </div>
+              <SmartMarkdownTextarea
+                autoFocus
+                rows={4}
+                value={claim.keyBullets ?? ''}
+                onChange={(next) => onUpdate({ keyBullets: next })}
+                macros={macros}
+                settings={editorSettings}
+                onEscape={handleCloseBulletsEditor}
+                placeholder="- 要点 1&#10;- 要点 2"
+                className="px-2.5 py-2 text-xs leading-relaxed"
+              />
+            </div>
+          ) : claim.keyBullets && claim.keyBullets.trim() ? (
+            <div
+              onClick={() => setEditingBullets(true)}
+              title="クリックして箇条書きを編集"
+              className="mt-2 cursor-text text-sm"
+            >
+              <MarkdownPreview markdown={claim.keyBullets} macros={macros} />
+            </div>
+          ) : null}
+
+          {/* Attached Images / Diagrams (unlimited count on claim) */}
+          {claimImages.length > 0 && (
+            <div className="mt-2.5">
+              <ImageGallery
+                images={claimImages}
+                editable
+                onUpdateCaption={(id, caption) =>
+                  onUpdate({
+                    images: claimImages.map((img) =>
+                      img.id === id ? { ...img, caption } : img
+                    ),
+                  })
+                }
+                onDelete={(id) =>
+                  onUpdate({
+                    images: claimImages.filter((img) => img.id !== id),
+                  })
+                }
+              />
+            </div>
+          )}
+
           {/* Quiet Child Count Indicator & Inline Controls */}
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#8F8A80]">
             <button
@@ -404,6 +523,34 @@ function ClaimRow({
               className="opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
             >
               {claim.keyCode?.code.trim() ? 'コードを編集' : '+ コード'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenBulletsEditor}
+              className="opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
+            >
+              {claim.keyBullets?.trim() ? '箇条書きを編集' : '+ 箇条書き'}
+            </button>
+
+            <input
+              ref={claimImageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleAddClaimImages(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => claimImageInputRef.current?.click()}
+              className="inline-flex items-center gap-0.5 opacity-70 transition sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1B1A18] cursor-pointer"
+            >
+              <ImagePlus className="h-3 w-3" />
+              <span>画像・図</span>
             </button>
           </div>
 
@@ -582,6 +729,11 @@ export default function DocumentEditorView({
   const [showMacroModal, setShowMacroModal] = useState(false);
   const [showSlideViewer, setShowSlideViewer] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAgentModal, setShowAgentModal] = useState(false);
+  const [editorSettings, setEditorSettings] = useState<EditorSettings>(
+    DEFAULT_EDITOR_SETTINGS
+  );
   const [attachTarget, setAttachTarget] = useState<{
     sectionId: string;
     claimId: string;
@@ -600,6 +752,7 @@ export default function DocumentEditorView({
   const splitContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setEditorSettings(loadEditorSettings());
     try {
       const saved = Number(window.localStorage.getItem(ZOOM_STORAGE_KEY));
       if (ZOOM_STEPS.includes(saved)) {
@@ -609,6 +762,11 @@ export default function DocumentEditorView({
       // ignore storage errors
     }
   }, []);
+
+  const handleUpdateEditorSettings = (next: EditorSettings) => {
+    setEditorSettings(next);
+    saveEditorSettings(next);
+  };
 
   const updateZoom = (next: number) => {
     setZoomPercent(next);
@@ -1163,10 +1321,31 @@ export default function DocumentEditorView({
           <button
             type="button"
             onClick={() => setShowMacroModal(true)}
+            title="カスタム LaTeX マクロ設定"
             className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
           >
             <Sigma className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">マクロ</span>
+            <span className="hidden md:inline">マクロ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            title="エディタ補助設定（ショートカット・改行可視化・LaTeX補完・エラー表示）"
+            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">補助</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAgentModal(true)}
+            title="コーディングエージェント連携（プロンプト生成・AGENT_PROMPT.md出力）"
+            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#2B4C7E] cursor-pointer"
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">AI連携</span>
           </button>
 
           <button
@@ -1384,6 +1563,7 @@ export default function DocumentEditorView({
                           total={section.claims.length}
                           selectedNodeId={selectedNodeId}
                           macros={document.macros}
+                          editorSettings={editorSettings}
                           onUpdate={(patch) =>
                             updateClaim(section.id, claim.id, patch)
                           }
@@ -1463,6 +1643,7 @@ export default function DocumentEditorView({
                 claim={activeNodeContext.claim}
                 node={activeNodeContext.node}
                 macros={document.macros}
+                editorSettings={editorSettings}
                 zoomPercent={zoomPercent}
                 expanded={nodeExpanded}
                 onToggleExpand={() => setNodeExpanded((v) => !v)}
@@ -1498,6 +1679,21 @@ export default function DocumentEditorView({
           macros={document.macros}
           onSave={handleSaveMacros}
           onClose={() => setShowMacroModal(false)}
+        />
+      )}
+
+      {showSettingsModal && (
+        <EditorSettingsModal
+          settings={editorSettings}
+          onChange={handleUpdateEditorSettings}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {showAgentModal && (
+        <AgentBridgeModal
+          document={document}
+          onClose={() => setShowAgentModal(false)}
         />
       )}
 

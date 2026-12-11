@@ -57,7 +57,14 @@ function serializeNodeMd(node: NodeItem): string {
       { lineWidth: -1, quotingType: '"', forceQuotes: false }
     )
     .trimEnd();
-  return `---\n${fm}\n---\n\n${node.content.trim()}\n`;
+  const imageLines =
+    node.images && node.images.length > 0
+      ? '\n\n' +
+        node.images
+          .map((img) => `![${img.caption || img.name}](${img.src})`)
+          .join('\n\n')
+      : '';
+  return `---\n${fm}\n---\n\n${node.content.trim()}${imageLines}\n`;
 }
 
 /**
@@ -197,6 +204,20 @@ export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, st
           lines.push('');
         }
 
+        if (claim.keyBullets && claim.keyBullets.trim()) {
+          lines.push('<!-- shirube:bullets:start -->');
+          lines.push(claim.keyBullets.trimEnd());
+          lines.push('<!-- shirube:bullets:end -->');
+          lines.push('');
+        }
+
+        if (claim.images && claim.images.length > 0) {
+          for (const img of claim.images) {
+            lines.push(`![${img.caption || img.name}](${img.src})`);
+          }
+          lines.push('');
+        }
+
         if (claim.children.length > 0) {
           for (const child of claim.children) {
             if (child.kind === 'node') {
@@ -228,8 +249,12 @@ export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, st
 
 /**
  * Generates a ZIP Blob representing a ShirubeDocument's folder structure.
+ * Optionally includes AGENT_PROMPT.md for coding agent handoff.
  */
-export async function buildDocumentZipBlob(doc: ShirubeDocument): Promise<{
+export async function buildDocumentZipBlob(
+  doc: ShirubeDocument,
+  options?: { agentPromptContent?: string }
+): Promise<{
   blob: Blob;
   filename: string;
 }> {
@@ -242,6 +267,9 @@ export async function buildDocumentZipBlob(doc: ShirubeDocument): Promise<{
   for (const [relPath, content] of fileMap.entries()) {
     rootFolder.file(relPath, content);
   }
+  if (options?.agentPromptContent) {
+    rootFolder.file('AGENT_PROMPT.md', options.agentPromptContent);
+  }
 
   const blob = await zip.generateAsync({ type: 'blob' });
   return { blob, filename: `${rootFolderName}.zip` };
@@ -250,8 +278,11 @@ export async function buildDocumentZipBlob(doc: ShirubeDocument): Promise<{
 /**
  * Exports a ShirubeDocument as a hierarchical folder-structure ZIP archive.
  */
-export async function exportDocumentToFolderZip(doc: ShirubeDocument): Promise<void> {
-  const { blob, filename } = await buildDocumentZipBlob(doc);
+export async function exportDocumentToFolderZip(
+  doc: ShirubeDocument,
+  options?: { agentPromptContent?: string }
+): Promise<void> {
+  const { blob, filename } = await buildDocumentZipBlob(doc, options);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -340,15 +371,19 @@ function parseDeckFromFileMap(
       formulaLines: string[];
       codeLang: string;
       codeLines: string[];
+      bulletLines: string[];
+      images: { id: string; name: string; caption: string; src: string }[];
       children: TreeChild[];
     } | null = null;
 
     let secInCode = false;
     let secInMath = false;
+    let secInBullets = false;
 
     const flushClaim = () => {
       if (!currentClaim) return;
       const codeStr = currentClaim.codeLines.join('\n').trimEnd();
+      const bulletStr = currentClaim.bulletLines.join('\n').trimEnd();
       claims.push({
         id: makeId('claim'),
         topicSentence: currentClaim.topicSentence,
@@ -356,6 +391,8 @@ function parseDeckFromFileMap(
         keyCode: codeStr
           ? { language: currentClaim.codeLang || 'text', code: codeStr }
           : undefined,
+        keyBullets: bulletStr || undefined,
+        images: currentClaim.images.length > 0 ? currentClaim.images : undefined,
         children: currentClaim.children,
       });
       currentClaim = null;
@@ -363,6 +400,18 @@ function parseDeckFromFileMap(
 
     for (const line of rawSec.lines) {
       const trimmed = line.trim();
+      if (trimmed === '<!-- shirube:bullets:start -->') {
+        secInBullets = true;
+        continue;
+      }
+      if (trimmed === '<!-- shirube:bullets:end -->') {
+        secInBullets = false;
+        continue;
+      }
+      if (secInBullets && currentClaim) {
+        currentClaim.bulletLines.push(line);
+        continue;
+      }
       if (trimmed.startsWith('```')) {
         if (!secInCode) {
           secInCode = true;
@@ -398,12 +447,25 @@ function parseDeckFromFileMap(
           formulaLines: [],
           codeLang: '',
           codeLines: [],
+          bulletLines: [],
+          images: [],
           children: [],
         };
         continue;
       }
 
       if (currentClaim && !secInCode) {
+        // Attached image: ![caption](src)
+        const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+        if (imgMatch) {
+          currentClaim.images.push({
+            id: makeId('img'),
+            name: imgMatch[1] || 'image',
+            caption: imgMatch[1] || '',
+            src: imgMatch[2],
+          });
+          continue;
+        }
         // Child link: - [node: Title](./nodes/foo.node.md) or - [deck: Title](./decks/bar/deck.md)
         const linkMatch = trimmed.match(/^[-*]\s+\[([^\]]+)\]\(([^)\s]+)\)$/);
         if (linkMatch) {

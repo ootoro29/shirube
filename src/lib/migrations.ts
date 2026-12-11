@@ -23,6 +23,8 @@ function normalizeDeck(deck: DeckItem): DeckItem {
                       code: claim.keyCode.code,
                     }
                   : undefined,
+                keyBullets: claim.keyBullets?.trim() ? claim.keyBullets : undefined,
+                images: Array.isArray(claim.images) ? claim.images : undefined,
                 children: Array.isArray(claim.children)
                   ? claim.children.map((ch) =>
                       ch.kind === 'deck'
@@ -30,9 +32,10 @@ function normalizeDeck(deck: DeckItem): DeckItem {
                         : {
                             kind: 'node' as const,
                             id: ch.id,
-                            title: ch.title ?? '無題の Node',
+                            title: ch.title ?? '無題のノート',
                             status: ch.status === 'verified' ? 'verified' : 'draft',
                             content: ch.content ?? '',
+                            images: Array.isArray(ch.images) ? ch.images : undefined,
                           }
                     )
                   : [],

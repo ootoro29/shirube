@@ -165,6 +165,8 @@ export function cloneDeckWithFreshIds(deck: DeckItem): DeckItem {
         topicSentence: claim.topicSentence,
         keyFormula: claim.keyFormula,
         keyCode: claim.keyCode ? { ...claim.keyCode } : undefined,
+        keyBullets: claim.keyBullets,
+        images: claim.images?.map((img) => ({ ...img, id: makeId('img') })),
         children: claim.children.map((child): TreeChild =>
           child.kind === 'deck'
             ? cloneDeckWithFreshIds(child)
@@ -174,6 +176,7 @@ export function cloneDeckWithFreshIds(deck: DeckItem): DeckItem {
                 title: child.title,
                 status: child.status,
                 content: child.content,
+                images: child.images?.map((img) => ({ ...img, id: makeId('img') })),
               }
         ),
       })),

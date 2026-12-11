@@ -4,6 +4,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   Code2,
+  ImagePlus,
   Maximize2,
   Minimize2,
   Sigma,
@@ -11,8 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import type { ClaimItem, NodeItem, ProofStatus } from '@/types/shirube';
+import type { EditorSettings } from '@/lib/editorSettings';
+import { createImageAttachmentFromFile } from '@/lib/imageUtils';
 import { renderInlineMathText } from '@/lib/markdown';
+import ImageGallery from './ImageGallery';
 import MarkdownPreview from './MarkdownPreview';
+import SmartMarkdownTextarea from './SmartMarkdownTextarea';
 
 type PanelMode = 'read' | 'split' | 'write';
 
@@ -32,6 +37,7 @@ interface EvidencePanelProps {
   claim: ClaimItem;
   node: NodeItem;
   macros: Record<string, string>;
+  editorSettings: EditorSettings;
   zoomPercent: number;
   expanded: boolean;
   onToggleExpand: () => void;
@@ -44,6 +50,7 @@ export default function EvidencePanel({
   claim,
   node,
   macros,
+  editorSettings,
   zoomPercent,
   expanded,
   onToggleExpand,
@@ -52,10 +59,13 @@ export default function EvidencePanel({
   onClose,
 }: EvidencePanelProps) {
   const [mode, setMode] = useState<PanelMode>(() =>
-    node.content.trim() ? 'read' : 'write'
+    node.content.trim() || (node.images && node.images.length > 0)
+      ? 'read'
+      : 'write'
   );
   const [codeLang, setCodeLang] = useState('python');
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const renderedTopic = useMemo(
     () => renderInlineMathText(claim.topicSentence || '（無題の主張）', macros),
@@ -99,19 +109,16 @@ export default function EvidencePanel({
     insertAtCursor(`\n$$\n\\begin{aligned}\nA &= B \\\\\n&= C\n\\end{aligned}\n$$\n`);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const el = e.currentTarget;
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      const next = `${node.content.slice(0, start)}  ${node.content.slice(end)}`;
-      onUpdateNode({ content: next });
-      requestAnimationFrame(() => {
-        el.setSelectionRange(start + 2, start + 2);
-      });
-    }
+  const handleAddImageFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (list.length === 0) return;
+    const added = await Promise.all(list.map(createImageAttachmentFromFile));
+    onUpdateNode({
+      images: [...(node.images ?? []), ...added],
+    });
   };
+
+  const nodeImages = node.images ?? [];
 
   return (
     <aside className="flex h-full min-h-0 w-full flex-col bg-[#FAF9F6]">
@@ -213,7 +220,7 @@ export default function EvidencePanel({
           </button>
         </div>
 
-        {/* Long-code & Math insert helper bar (shown in write / split modes) */}
+        {/* Insert helper bar (shown in write / split modes) */}
         {(mode === 'write' || mode === 'split') && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#F2EFE8] pt-2 text-[11px] text-[#5C5850]">
             <select
@@ -234,7 +241,7 @@ export default function EvidencePanel({
               className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
             >
               <Code2 className="h-3 w-3" />
-              <span>コード挿入</span>
+              <span>コード</span>
             </button>
             <button
               type="button"
@@ -244,9 +251,25 @@ export default function EvidencePanel({
               <Sigma className="h-3 w-3" />
               <span>aligned</span>
             </button>
-            <span className="ml-auto hidden font-mono text-[10px] text-[#9E9990] xl:inline">
-              Tab でインデント
-            </span>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleAddImageFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
+            >
+              <ImagePlus className="h-3 w-3" />
+              <span>画像・図</span>
+            </button>
           </div>
         )}
       </div>
@@ -254,23 +277,52 @@ export default function EvidencePanel({
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col">
         {mode === 'write' && (
-          <textarea
-            ref={textareaRef}
-            value={node.content}
-            onChange={(e) => onUpdateNode({ content: e.target.value })}
-            onKeyDown={handleKeyDown}
-            spellCheck={false}
-            style={{ fontSize: `${(13 * zoomPercent) / 100}px` }}
-            placeholder="Markdown / LaTeX / 長文コードブロックを自由な粒度で記述..."
-            className="h-full w-full flex-1 resize-none bg-[#FAF9F6] px-4 py-4 font-mono leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:bg-white focus:outline-none sm:px-6 sm:py-5"
-          />
+          <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9F6]">
+            <SmartMarkdownTextarea
+              textareaRefExternal={textareaRef}
+              value={node.content}
+              onChange={(next) => onUpdateNode({ content: next })}
+              macros={macros}
+              settings={editorSettings}
+              onPasteImageFile={(file) => void handleAddImageFiles([file])}
+              style={{ fontSize: `${(13 * zoomPercent) / 100}px` }}
+              placeholder="Markdown / LaTeX / 長文コードブロックを記述（画像は貼り付けや「画像・図」から無制限に追加可）..."
+              className="px-4 py-4 leading-relaxed sm:px-6 sm:py-5"
+            />
+            {nodeImages.length > 0 && (
+              <div className="max-h-56 overflow-y-auto border-t border-[#E6E2D8] bg-white px-4 py-3 sm:px-6">
+                <p className="mb-2 text-[10px] text-[#8F8A80]">
+                  添付画像・図 ({nodeImages.length})
+                </p>
+                <ImageGallery
+                  images={nodeImages}
+                  editable
+                  onUpdateCaption={(id, caption) =>
+                    onUpdateNode({
+                      images: nodeImages.map((img) =>
+                        img.id === id ? { ...img, caption } : img
+                      ),
+                    })
+                  }
+                  onDelete={(id) =>
+                    onUpdateNode({
+                      images: nodeImages.filter((img) => img.id !== id),
+                    })
+                  }
+                />
+              </div>
+            )}
+          </div>
         )}
 
         {mode === 'read' && (
           <div className="flex-1 overflow-y-auto bg-white px-5 py-5 sm:px-7 sm:py-6">
-            {node.content.trim() ? (
-              <div style={{ zoom: `${zoomPercent}%` }}>
-                <MarkdownPreview markdown={node.content} macros={macros} />
+            {node.content.trim() || nodeImages.length > 0 ? (
+              <div style={{ zoom: `${zoomPercent}%` }} className="space-y-5">
+                {node.content.trim() && (
+                  <MarkdownPreview markdown={node.content} macros={macros} />
+                )}
+                <ImageGallery images={nodeImages} />
               </div>
             ) : (
               <div className="py-10 text-center">
@@ -289,20 +341,41 @@ export default function EvidencePanel({
 
         {mode === 'split' && (
           <div className="flex min-h-0 flex-1 flex-col">
-            <textarea
-              ref={textareaRef}
-              value={node.content}
-              onChange={(e) => onUpdateNode({ content: e.target.value })}
-              onKeyDown={handleKeyDown}
-              spellCheck={false}
-              style={{ fontSize: `${(12.5 * zoomPercent) / 100}px` }}
-              placeholder="Markdown + LaTeX + コード..."
-              className="h-1/2 w-full resize-none border-b border-[#E6E2D8] bg-[#FAF9F6] px-4 py-3 font-mono leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:bg-white focus:outline-none sm:px-6 sm:py-4"
-            />
+            <div className="flex h-1/2 min-h-0 flex-col border-b border-[#E6E2D8] bg-[#FAF9F6]">
+              <SmartMarkdownTextarea
+                textareaRefExternal={textareaRef}
+                value={node.content}
+                onChange={(next) => onUpdateNode({ content: next })}
+                macros={macros}
+                settings={editorSettings}
+                onPasteImageFile={(file) => void handleAddImageFiles([file])}
+                style={{ fontSize: `${(12.5 * zoomPercent) / 100}px` }}
+                placeholder="Markdown + LaTeX + コード..."
+                className="px-4 py-3 leading-relaxed sm:px-6 sm:py-4"
+              />
+            </div>
             <div className="h-1/2 overflow-y-auto bg-white px-5 py-4 sm:px-6 sm:py-5">
-              {node.content.trim() ? (
-                <div style={{ zoom: `${zoomPercent}%` }}>
-                  <MarkdownPreview markdown={node.content} macros={macros} />
+              {node.content.trim() || nodeImages.length > 0 ? (
+                <div style={{ zoom: `${zoomPercent}%` }} className="space-y-4">
+                  {node.content.trim() && (
+                    <MarkdownPreview markdown={node.content} macros={macros} />
+                  )}
+                  <ImageGallery
+                    images={nodeImages}
+                    editable
+                    onUpdateCaption={(id, caption) =>
+                      onUpdateNode({
+                        images: nodeImages.map((img) =>
+                          img.id === id ? { ...img, caption } : img
+                        ),
+                      })
+                    }
+                    onDelete={(id) =>
+                      onUpdateNode({
+                        images: nodeImages.filter((img) => img.id !== id),
+                      })
+                    }
+                  />
                 </div>
               ) : (
                 <p className="text-xs text-[#9E9990]">プレビュー</p>

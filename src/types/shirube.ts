@@ -5,12 +5,22 @@ export interface CodeSnippet {
   code: string;
 }
 
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  caption: string;
+  /** Data URL (base64) or external/relative image URL */
+  src: string;
+}
+
 export interface NodeItem {
   kind: 'node';
   id: string;
   title: string;
   status: ProofStatus;
   content: string; // Markdown + LaTeX + 長文コードブロック
+  /** このノートに添付された画像・図（個数無制限） */
+  images?: ImageAttachment[];
 }
 
 export interface DeckItem {
@@ -29,8 +39,12 @@ export interface ClaimItem {
   topicSentence: string;
   /** 骨格に添える任意の代表数式（LaTeX、$$不要） */
   keyFormula: string;
-  /** 骨格に添える任意の短いコードブロック */
+  /** 骨格に添える任意の短いコードブロック（1つ） */
   keyCode?: CodeSnippet;
+  /** 骨格に添える任意の箇条書きのまとまり（1つ） */
+  keyBullets?: string;
+  /** 骨格に添える任意の画像・図（個数無制限） */
+  images?: ImageAttachment[];
   /** このトピックセンテンスに紐づく子（0個以上の Deck または Node） */
   children: TreeChild[];
 }
