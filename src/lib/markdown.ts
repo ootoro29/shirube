@@ -98,34 +98,55 @@ export function renderMarkdownToHtml(
 
 /**
  * Renders a single inline text string that may contain inline `$...$` KaTeX math
- * (e.g., topic sentences and section headings).
+ * and basic inline Markdown (`**bold**`, `` `code` ``, `~~strike~~`), e.g. topic sentences.
  */
 export function renderInlineMathText(
   text: string,
   macros: Record<string, string>
 ): string {
   if (!text) return '';
-  const escaped = text
+
+  const tokens: string[] = [];
+  const protect = (html: string) => {
+    const idx = tokens.length;
+    tokens.push(html);
+    return `\u0000TOK${idx}\u0000`;
+  };
+
+  let out = text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
-  return escaped.replace(/\$([^$\n]+?)\$/g, (_, expr: string) => {
+  out = out.replace(/\$([^$\n]+?)\$/g, (_, expr: string) => {
     const unescapedExpr = expr
       .replace(/&amp;/g, '&')
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>');
     try {
-      return katex.renderToString(unescapedExpr, {
-        displayMode: false,
-        macros: { ...macros },
-        throwOnError: false,
-        strict: false,
-      });
+      return protect(
+        katex.renderToString(unescapedExpr, {
+          displayMode: false,
+          macros: { ...macros },
+          throwOnError: false,
+          strict: false,
+        })
+      );
     } catch {
-      return `$${expr}$`;
+      return protect(`$${expr}$`);
     }
   });
+
+  out = out.replace(/`([^`\n]+?)`/g, (_, code: string) =>
+    protect(
+      `<code class="rounded bg-[#EFECE4] px-1 py-0.5 font-mono text-[0.9em] text-[#1B1A18]">${code}</code>`
+    )
+  );
+
+  out = out.replace(/\*\*([^\n*]+?)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/~~([^\n~]+?)~~/g, '<del>$1</del>');
+
+  return out.replace(/\u0000TOK(\d+)\u0000/g, (_, idx: string) => tokens[Number(idx)] ?? '');
 }
 
 /**
