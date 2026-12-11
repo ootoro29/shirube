@@ -10,7 +10,20 @@ interface MarkdownPreviewProps {
   className?: string;
 }
 
-export default function MarkdownPreview({
+function detectDiagramLang(lang: string, rawText: string): 'mermaid' | 'svg' | null {
+  if (lang === 'mermaid') return 'mermaid';
+  if (lang === 'svg') return 'svg';
+  const trimmed = rawText.trim();
+  if (/^(flowchart|graph|sequenceDiagram|stateDiagram|classDiagram|erDiagram)\b/.test(trimmed)) {
+    return 'mermaid';
+  }
+  if (/^<svg\b/i.test(trimmed)) {
+    return 'svg';
+  }
+  return null;
+}
+
+const MarkdownPreview = React.memo(function MarkdownPreview({
   markdown,
   macros,
   className = '',
@@ -21,6 +34,10 @@ export default function MarkdownPreview({
     () => renderMarkdownToHtml(markdown, macros),
     [markdown, macros]
   );
+
+  // Memoize the __html object reference so unrelated parent re-renders (e.g. hover state
+  // in SlideViewerModal) never cause React to wipe DOM-enhanced Mermaid/SVG diagrams.
+  const dangerousHtml = useMemo(() => ({ __html: html }), [html]);
 
   // Enhance fenced code blocks:
   // - `mermaid` & `svg` blocks render as live programmable diagrams with source toggle
@@ -43,8 +60,9 @@ export default function MarkdownPreview({
       );
       const lang = (langClass ? langClass.replace('language-', '') : 'code').toLowerCase();
       const rawText = codeEl.textContent ?? '';
+      const diagramKind = detectDiagramLang(lang, rawText);
 
-      if (lang === 'mermaid' || lang === 'svg') {
+      if (diagramKind) {
         const wrapper = document.createElement('div');
         wrapper.className = 'my-3 overflow-hidden border border-[#CFC9BC] bg-white';
 
@@ -53,7 +71,8 @@ export default function MarkdownPreview({
           'flex items-center justify-between border-b border-[#E6E2D8] bg-[#FAF9F6] px-3 py-1 text-[10px] font-mono text-[#6E6A63]';
 
         const labelSpan = document.createElement('span');
-        labelSpan.textContent = lang === 'mermaid' ? 'diagram / mermaid' : 'diagram / svg';
+        labelSpan.textContent =
+          diagramKind === 'mermaid' ? 'diagram / mermaid' : 'diagram / svg';
 
         const actions = document.createElement('div');
         actions.className = 'flex items-center gap-2.5';
@@ -104,7 +123,7 @@ export default function MarkdownPreview({
         wrapper.appendChild(canvas);
         wrapper.appendChild(pre);
 
-        if (lang === 'svg') {
+        if (diagramKind === 'svg') {
           try {
             canvas.innerHTML = sanitizeSvgMarkup(rawText);
           } catch (err) {
@@ -179,7 +198,9 @@ export default function MarkdownPreview({
     <div
       ref={containerRef}
       className={`shirube-prose ${className}`}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={dangerousHtml}
     />
   );
-}
+});
+
+export default MarkdownPreview;
