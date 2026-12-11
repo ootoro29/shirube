@@ -107,6 +107,7 @@ import GroupNodesModal from './GroupNodesModal';
 import ImageGallery from './ImageGallery';
 import MacroModal from './MacroModal';
 import MarkdownPreview from './MarkdownPreview';
+import PaperReaderPane, { type ReferencePdfTarget } from './PaperReaderPane';
 import PrintPreviewModal from './PrintPreviewModal';
 import QuickSearchModal from './QuickSearchModal';
 import ShareModal from './ShareModal';
@@ -135,7 +136,7 @@ interface DocumentEditorViewProps {
   document: ShirubeDocument;
   allDocuments: ShirubeDocument[];
   initialFocusMode?: 'normal' | 'scratchpad';
-  initialReferencePdf?: { title: string; url: string; isObjectUrl?: boolean } | null;
+  initialReferencePdf?: ReferencePdfTarget | null;
   saveState: 'saved' | 'saving';
   featureConfig: ShirubeFeatureConfig;
   account: CloudAccountState;
@@ -991,6 +992,7 @@ export default function DocumentEditorView({
   const [showNoteAiMenu, setShowNoteAiMenu] = useState(false);
   const [showConversionHistory, setShowConversionHistory] = useState(false);
   const [scratchpadHasSelection, setScratchpadHasSelection] = useState(false);
+  const [scratchpadPreviewTab, setScratchpadPreviewTab] = useState<'markdown' | 'structure'>('markdown');
   const conversionUndoSnapshotsRef = useRef<Record<string, ShirubeDocument>>({});
   const [showNoteSidebar, setShowNoteSidebar] = useState(true);
   const [noteSidebarQuery, setNoteSidebarQuery] = useState('');
@@ -1002,11 +1004,9 @@ export default function DocumentEditorView({
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [showCitationsModal, setShowCitationsModal] = useState(false);
   const [highlightCiteKey, setHighlightCiteKey] = useState<string | null>(null);
-  const [referencePdf, setReferencePdf] = useState<{
-    title: string;
-    url: string;
-    isObjectUrl?: boolean;
-  } | null>(initialReferencePdf);
+  const [referencePdf, setReferencePdf] = useState<ReferencePdfTarget | null>(
+    initialReferencePdf
+  );
   const [undoStack, setUndoStack] = useState<ShirubeDocument[]>([]);
   const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
   const lastUndoAtRef = useRef<number>(0);
@@ -1307,13 +1307,55 @@ export default function DocumentEditorView({
   const handleOpenPdfSideBySide = (
     title: string,
     url: string,
-    isObjectUrl = false
+    options?: { isObjectUrl?: boolean; arxivId?: string; file?: File }
   ) => {
     if (referencePdf?.isObjectUrl && referencePdf.url !== url) {
       URL.revokeObjectURL(referencePdf.url);
     }
-    setReferencePdf({ title, url, isObjectUrl });
+    setReferencePdf({
+      title,
+      url,
+      isObjectUrl: options?.isObjectUrl,
+      arxivId: options?.arxivId,
+      file: options?.file,
+    });
   };
+
+  const handleAppendSnippetToMemo = (snippet: string, noticeMsg?: string) => {
+    const current = (document.scratchpad ?? '').trimEnd();
+    const next = current ? `${current}\n\n${snippet.trim()}` : snippet.trim();
+    updateScratchpad(next);
+    if (focusMode !== 'scratchpad') {
+      setFocusMode('scratchpad');
+    }
+    if (noticeMsg) notify(noticeMsg);
+  };
+
+  const insertIntoScratchpadAtCursor = (template: string) => {
+    const current = document.scratchpad ?? '';
+    const el = scratchpadTextareaRef.current;
+    if (el) {
+      const start = el.selectionStart ?? current.length;
+      const end = el.selectionEnd ?? current.length;
+      const next = `${current.slice(0, start)}${template}${current.slice(end)}`;
+      updateScratchpad(next);
+      requestAnimationFrame(() => {
+        el.focus();
+        const pos = start + template.length;
+        el.setSelectionRange(pos, pos);
+      });
+    } else {
+      updateScratchpad(current ? `${current}\n${template}` : template);
+    }
+  };
+
+  const liveScratchpadStructure = useMemo(
+    () =>
+      convertMarkdownMemoToSections(document.scratchpad ?? '', {
+        defaultSectionHeading: currentDeck.title || 'メモからの構成',
+      }),
+    [document.scratchpad, currentDeck.title]
+  );
 
   const handleCloseReferencePdf = () => {
     if (referencePdf?.isObjectUrl) {
@@ -2819,47 +2861,15 @@ export default function DocumentEditorView({
         </nav>
       )}
 
-      {/* Main Body: Optional Side-by-Side Reference PDF Viewer + Responsive Workspace */}
+      {/* Main Body: Optional Side-by-Side Structural Paper/PDF Reader + Responsive Workspace */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         {referencePdf && (
-          <aside
-            aria-label="参照PDFリーダー"
-            className="flex h-[44%] w-full shrink-0 flex-col border-b border-[#CFC9BC] bg-[#2B2926] lg:h-full lg:w-[44%] lg:border-b-0 lg:border-r"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[#3F3C37] bg-[#1F1E1C] px-3 py-1.5 text-[11px] text-[#E8E4DC]">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <FileText className="h-3.5 w-3.5 shrink-0 text-[#9EC1F0]" />
-                <span className="truncate font-medium">{referencePdf.title}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {!referencePdf.isObjectUrl && (
-                  <a
-                    href={referencePdf.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="別タブで PDF を開く"
-                    className="inline-flex items-center gap-0.5 text-[10.5px] text-[#C8C3B9] hover:text-white"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    別タブ
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={handleCloseReferencePdf}
-                  title="参照 PDF を閉じる"
-                  className="p-0.5 text-[#C8C3B9] hover:text-white cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            <iframe
-              src={referencePdf.url}
-              title={`参照PDF: ${referencePdf.title}`}
-              className="min-h-0 flex-1 border-0 bg-white"
-            />
-          </aside>
+          <PaperReaderPane
+            target={referencePdf}
+            macros={document.macros}
+            onAppendToMemo={handleAppendSnippetToMemo}
+            onClose={handleCloseReferencePdf}
+          />
         )}
 
         {/* VIEW A: Scratchpad Split Editor */}
@@ -3044,38 +3054,185 @@ export default function DocumentEditorView({
                 onSelect={syncScratchpadSelectionFlag}
                 onKeyUp={syncScratchpadSelectionFlag}
                 onMouseUp={syncScratchpadSelectionFlag}
-                className="flex min-h-0 flex-col bg-white p-5"
+                className="flex min-h-0 flex-col bg-white"
               >
-                <SmartMarkdownTextarea
-                  autoFocus
-                  textareaRefExternal={scratchpadTextareaRef}
-                  value={document.scratchpad ?? ''}
-                  onChange={updateScratchpad}
-                  macros={document.macros}
-                  settings={editorSettings}
-                  wikilinkCandidates={wikilinkCandidates}
-                  citationCandidates={citationCandidates}
-                  placeholder="ここに勉強中のメモ・数式（$...$ / $$...$$）・疑問点・[[ノートリンク]]・Mermaid図などを自由に書き留められます..."
-                  className="min-h-0 flex-1 resize-none border-0 bg-transparent text-sm leading-relaxed focus:outline-none"
-                />
-              </div>
-              <div
-                ref={scratchpadPreviewRef}
-                style={{ zoom: `${zoomPercent}%` }}
-                className="min-h-0 overflow-y-auto bg-[#FAF9F6] p-6"
-              >
-                {document.scratchpad?.trim() ? (
-                  <MarkdownPreview
-                    markdown={document.scratchpad}
+                {/* Structure-Rule Guided Memo Assist Chips */}
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-[#F0EDE6] bg-[#FAF9F6] px-4 py-1.5 text-[10.5px]">
+                  <span className="text-[#8F8A80]">構造ルール挿入:</span>
+                  <button
+                    type="button"
+                    onClick={() => insertIntoScratchpadAtCursor('\n# セクション見出し\n')}
+                    title="# で新しいセクションを作成"
+                    className="border border-[#E6E2D8] bg-white px-1.5 py-0.5 font-mono text-[#1B1A18] transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] cursor-pointer"
+                  >
+                    # セクション
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertIntoScratchpadAtCursor('\n## 主張・要点（トピックセンテンス）\n')}
+                    title="## で新しい項目（主張）を作成"
+                    className="border border-[#E6E2D8] bg-white px-1.5 py-0.5 font-mono text-[#1B1A18] transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] cursor-pointer"
+                  >
+                    ## 項目
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertIntoScratchpadAtCursor('\n$$\n\n$$\n')}
+                    title="最初の $$...$$ は見出し数式になります"
+                    className="border border-[#E6E2D8] bg-white px-1.5 py-0.5 font-mono text-[#1B1A18] transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] cursor-pointer"
+                  >
+                    $$ 見出し数式
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertIntoScratchpadAtCursor('\n### 根拠・詳細ノート\n')}
+                    title="### や本文は自動で子ノートになります"
+                    className="border border-[#E6E2D8] bg-white px-1.5 py-0.5 font-mono text-[#1B1A18] transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] cursor-pointer"
+                  >
+                    ### ノート
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      insertIntoScratchpadAtCursor(
+                        '\n# 1. 課題と主な貢献\n## 従来手法の限界と本論文の主張\n### 根拠メモ\n- \n\n# 2. 手法・主要数式\n## 提案手法の核心\n$$\n\n$$\n### 導出・実装メモ\n- \n\n# 3. 実験・限界\n## 主要な検証結果\n### 考察・自分の研究への示唆\n- \n'
+                      )
+                    }
+                    title="論文読解用の # / ## / ### テンプレートを挿入"
+                    className="ml-auto border border-[#2B4C7E]/30 bg-white px-1.5 py-0.5 text-[#2B4C7E] transition hover:border-[#2B4C7E] cursor-pointer"
+                  >
+                    + 論文テンプレ
+                  </button>
+                </div>
+
+                <div className="flex min-h-0 flex-1 flex-col p-5">
+                  <SmartMarkdownTextarea
+                    autoFocus
+                    textareaRefExternal={scratchpadTextareaRef}
+                    value={document.scratchpad ?? ''}
+                    onChange={updateScratchpad}
                     macros={document.macros}
-                    onWikilinkClick={handleWikilinkClick}
-                    onCitationClick={handleOpenCitation}
+                    settings={editorSettings}
+                    wikilinkCandidates={wikilinkCandidates}
+                    citationCandidates={citationCandidates}
+                    placeholder="# セクション / ## 項目（主張） / $$ 見出し数式 $$ / ### 詳細ノート のルールで書くと、そのまま綺麗に構造化されます..."
+                    className="min-h-0 flex-1 resize-none border-0 bg-transparent text-sm leading-relaxed focus:outline-none"
                   />
-                ) : (
-                  <p className="text-xs text-[#8F8A80]">
-                    左ペインに入力すると、ここに数式・Markdown・図がリアルタイム表示されます。
-                  </p>
-                )}
+                </div>
+              </div>
+
+              {/* Right Pane: Toggle between Markdown Preview & Live Structure Preview */}
+              <div className="flex min-h-0 flex-col bg-[#FAF9F6]">
+                <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-4 py-1.5 text-[11px]">
+                  <div className="inline-flex border border-[#E6E2D8] bg-[#FAF9F6] p-0.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setScratchpadPreviewTab('markdown')}
+                      className={`px-2 py-0.5 transition cursor-pointer ${
+                        scratchpadPreviewTab === 'markdown'
+                          ? 'bg-white font-medium text-[#1B1A18] shadow-2xs'
+                          : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                      }`}
+                    >
+                      Markdown プレビュー
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScratchpadPreviewTab('structure')}
+                      className={`px-2 py-0.5 transition cursor-pointer ${
+                        scratchpadPreviewTab === 'structure'
+                          ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
+                          : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                      }`}
+                    >
+                      構造プレビュー
+                    </button>
+                  </div>
+                  {liveScratchpadStructure.stats.claims > 0 && (
+                    <span className="font-mono text-[10px] text-[#6E6A63]">
+                      変換予定: {liveScratchpadStructure.stats.sections} 節 ·{' '}
+                      {liveScratchpadStructure.stats.claims} 項目 ·{' '}
+                      {liveScratchpadStructure.stats.notes} ノート
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  ref={scratchpadPreviewRef}
+                  style={{ zoom: `${zoomPercent}%` }}
+                  className="min-h-0 flex-1 overflow-y-auto p-6"
+                >
+                  {!document.scratchpad?.trim() ? (
+                    <p className="text-xs text-[#8F8A80]">
+                      左ペインに入力すると、ここに数式・Markdown・変換後の構造プレビューがリアルタイム表示されます。
+                    </p>
+                  ) : scratchpadPreviewTab === 'markdown' ? (
+                    <MarkdownPreview
+                      markdown={document.scratchpad}
+                      macros={document.macros}
+                      onWikilinkClick={handleWikilinkClick}
+                      onCitationClick={handleOpenCitation}
+                    />
+                  ) : (
+                    <div className="space-y-4">
+                      {liveScratchpadStructure.sections.map((sec, sIdx) => (
+                        <div
+                          key={sec.id}
+                          className="border border-[#E6E2D8] bg-white p-4"
+                        >
+                          <div className="font-editorial border-b border-[#ECE8DF] pb-2 text-sm font-semibold text-[#1B1A18]">
+                            <span className="mr-2 font-mono text-xs text-[#2B4C7E]">
+                              {String(sIdx + 1).padStart(2, '0')}
+                            </span>
+                            {sec.heading}
+                          </div>
+                          <div className="mt-3 space-y-3">
+                            {sec.claims.map((claim) => (
+                              <div
+                                key={claim.id}
+                                className="border-l-2 border-[#2B4C7E]/50 pl-3"
+                              >
+                                <div
+                                  className="font-editorial text-xs font-medium text-[#1B1A18]"
+                                  dangerouslySetInnerHTML={{
+                                    __html: renderInlineMathText(
+                                      claim.topicSentence,
+                                      document.macros
+                                    ),
+                                  }}
+                                />
+                                {claim.keyFormula && (
+                                  <div
+                                    className="shirube-formula mt-1 text-xs"
+                                    dangerouslySetInnerHTML={{
+                                      __html: renderFormulaToHtml(
+                                        claim.keyFormula,
+                                        document.macros
+                                      ),
+                                    }}
+                                  />
+                                )}
+                                {claim.children.length > 0 && (
+                                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                    {claim.children.map((ch) => (
+                                      <span
+                                        key={ch.id}
+                                        className="inline-flex items-center gap-1 border border-[#E6E2D8] bg-[#FAF9F6] px-2 py-0.5 text-[10.5px] text-[#2B4C7E]"
+                                      >
+                                        <FileText className="h-2.5 w-2.5" />
+                                        {ch.title}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

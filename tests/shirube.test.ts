@@ -25,6 +25,10 @@ import {
   serializeReferencesToBibtex,
 } from '@/lib/citations';
 import { convertMarkdownMemoToSections } from '@/lib/scratchpadStructurer';
+import {
+  parsePlainTextToStructuredPaper,
+  splitParagraphWriting,
+} from '@/lib/paperReader';
 
 function makeSampleDoc(): ShirubeDocument {
   return {
@@ -284,4 +288,32 @@ test('convertMarkdownMemoToSections mechanically structures headings, formulas, 
     assert.equal(child.title, '導出メモ');
     assert.ok(child.content.includes('マルコフ性'));
   }
+});
+
+test('paperReader splits academic paragraphs into topic sentence + supporting text without breaking on abbreviations or math', () => {
+  const en =
+    'Sparse modeling (e.g., Lasso with $x \\in \\mathbb{R}^n$) achieves strong generalization. In Sec. 2, we prove recovery guarantees under RIP.';
+  const splitEn = splitParagraphWriting(en);
+  assert.equal(
+    splitEn.topicSentence,
+    'Sparse modeling (e.g., Lasso with $x \\in \\mathbb{R}^n$) achieves strong generalization.'
+  );
+  assert.equal(splitEn.supportingText, 'In Sec. 2, we prove recovery guarantees under RIP.');
+
+  const ja = '本手法は収束速度を改善する。具体的には誤差上界が $O(1/T)$ となる。';
+  const splitJa = splitParagraphWriting(ja);
+  assert.equal(splitJa.topicSentence, '本手法は収束速度を改善する。');
+  assert.equal(splitJa.supportingText, '具体的には誤差上界が $O(1/T)$ となる。');
+
+  const paper = parsePlainTextToStructuredPaper(
+    '1 Introduction\n\nDeep learning models require structured priors. Experiments on ImageNet confirm 5% gain.\n\n2 Method\n\nWe formulate a multi-layer sparse pursuit algorithm. Each layer solves a convex subproblem.',
+    'Sample Paper'
+  );
+  assert.equal(paper.sections.length, 2);
+  assert.equal(paper.sections[0].heading, '1 Introduction');
+  assert.equal(
+    paper.sections[0].paragraphs[0].topicSentence,
+    'Deep learning models require structured priors.'
+  );
+  assert.ok(paper.rawMarkdown.includes('# 1 Introduction'));
 });

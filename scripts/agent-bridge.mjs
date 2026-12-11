@@ -805,6 +805,121 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
       return;
     }
 
+    if (req.method === 'GET' && urlPath === '/api/arxiv-html') {
+      try {
+        const parsedUrl = new URL(req.url || '/', `http://localhost:${port}`);
+        const id = (parsedUrl.searchParams.get('id') || '').trim();
+        if (!id || !/^([a-z\-]+\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?$/i.test(id)) {
+          sendJson(res, 400, { ok: false, error: '無効な arXiv ID です。' }, origin);
+          return;
+        }
+        const candidates = [
+          `https://arxiv.org/html/${encodeURIComponent(id)}`,
+          `https://ar5iv.labs.arxiv.org/html/${encodeURIComponent(id)}`,
+        ];
+        let html = '';
+        let sourceUrl = '';
+        for (const candidate of candidates) {
+          try {
+            const r = await fetch(candidate, {
+              headers: { 'User-Agent': 'Shirube/0.21 (local bridge)' },
+              redirect: 'follow',
+            });
+            if (r.ok) {
+              const text = await r.text();
+              if (text.includes('ltx_document') || text.includes('<article')) {
+                html = text;
+                sourceUrl = candidate;
+                break;
+              }
+            }
+          } catch {
+            // Try next candidate
+          }
+        }
+        if (!html) {
+          sendJson(
+            res,
+            404,
+            {
+              ok: false,
+              error: `arXiv:${id} の HTML 版が見つかりませんでした（PDF → MD 抽出タブをお試しください）。`,
+            },
+            origin
+          );
+          return;
+        }
+        sendJson(res, 200, { ok: true, id, sourceUrl, html }, origin);
+      } catch (err) {
+        sendJson(
+          res,
+          502,
+          {
+            ok: false,
+            error: err instanceof Error ? err.message : 'arXiv HTML の取得に失敗しました。',
+          },
+          origin
+        );
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/pdf-to-md') {
+      try {
+        const body = await readJsonBody(req);
+        const { pdfBase64 = '', pdfUrl = '' } = body;
+        let pdfBuffer = null;
+
+        if (pdfBase64) {
+          pdfBuffer = Buffer.from(String(pdfBase64), 'base64');
+        } else if (pdfUrl && /^https?:\/\//i.test(String(pdfUrl))) {
+          const r = await fetch(String(pdfUrl), {
+            headers: { 'User-Agent': 'Shirube/0.21 (local bridge)' },
+            redirect: 'follow',
+          });
+          if (!r.ok) {
+            sendJson(res, r.status, { ok: false, error: `PDF の取得に失敗しました (HTTP ${r.status})` }, origin);
+            return;
+          }
+          pdfBuffer = Buffer.from(await r.arrayBuffer());
+        } else {
+          sendJson(res, 400, { ok: false, error: 'PDF データまたは URL が指定されていません。' }, origin);
+          return;
+        }
+
+        const tmpPdf = path.join(os.tmpdir(), `shirube-pdf-${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`);
+        fs.writeFileSync(tmpPdf, pdfBuffer);
+        try {
+          const extracted = execFileSync('pdftotext', [tmpPdf, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 25 * 1024 * 1024,
+            timeout: 30000,
+          });
+          sendJson(res, 200, { ok: true, text: extracted }, origin);
+        } finally {
+          try {
+            fs.unlinkSync(tmpPdf);
+          } catch {
+            // ignore
+          }
+        }
+      } catch (err) {
+        sendJson(
+          res,
+          500,
+          {
+            ok: false,
+            error:
+              err instanceof Error
+                ? `PDF テキスト抽出に失敗しました: ${err.message}`
+                : 'PDF テキスト抽出に失敗しました（pdftotext が必要です）。',
+          },
+          origin
+        );
+      }
+      return;
+    }
+
     if (req.method === 'POST' && (urlPath === '/api/chat' || urlPath === '/api/chat-stream')) {
       const isStream = urlPath === '/api/chat-stream';
       if (token) {

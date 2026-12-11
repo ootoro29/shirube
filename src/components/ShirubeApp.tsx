@@ -51,6 +51,7 @@ import { SHIRUBE_SCHEMA_VERSION } from '@/lib/version';
 import LauncherView from './LauncherView';
 import CitationsModal from './CitationsModal';
 import DocumentEditorView from './DocumentEditorView';
+import type { ReferencePdfTarget } from './PaperReaderPane';
 import type { LiveSyncState } from './AgentBridgeModal';
 import ExternalSyncModal from './ExternalSyncModal';
 import SupportModal from './SupportModal';
@@ -90,11 +91,7 @@ export default function ShirubeApp() {
   const [loading, setLoading] = useState(true);
   const [activeDoc, setActiveDoc] = useState<ShirubeDocument | null>(null);
   const [initialEditorMode, setInitialEditorMode] = useState<'normal' | 'scratchpad'>('normal');
-  const [initialReferencePdf, setInitialReferencePdf] = useState<{
-    title: string;
-    url: string;
-    isObjectUrl?: boolean;
-  } | null>(null);
+  const [initialReferencePdf, setInitialReferencePdf] = useState<ReferencePdfTarget | null>(null);
   const [showLauncherPaperModal, setShowLauncherPaperModal] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
 
@@ -566,7 +563,7 @@ export default function ShirubeApp() {
 
   const handleCreateDocumentFromPaper = (
     refs: PaperReference[],
-    sidePdf?: { title: string; url: string; isObjectUrl?: boolean } | null
+    sidePdf?: ReferencePdfTarget | null
   ) => {
     const primary = refs[0];
     const title = primary?.title || sidePdf?.title || '論文ノート';
@@ -577,9 +574,16 @@ export default function ShirubeApp() {
         ? `# ${primary.title}\n\n- 著者: ${primary.authors.join(', ') || '不明'}${primary.year ? ` (${primary.year})` : ''}\n- 引用キー: [@${primary.citeKey}]\n\n## 要点・メモ\n- `
         : '',
     };
-    const pdfToOpen =
+    const pdfToOpen: ReferencePdfTarget | null =
       sidePdf ??
-      (primary?.pdfUrl ? { title: primary.title, url: primary.pdfUrl, isObjectUrl: false } : null);
+      (primary?.pdfUrl
+        ? {
+            title: primary.title,
+            url: primary.pdfUrl,
+            arxivId: primary.arxivId,
+            isObjectUrl: false,
+          }
+        : null);
     setShowLauncherPaperModal(false);
     setInitialEditorMode('scratchpad');
     setInitialReferencePdf(pdfToOpen);
@@ -811,8 +815,14 @@ export default function ShirubeApp() {
             }
           }}
           onCreateReadingNote={(ref) => handleCreateDocumentFromPaper([ref])}
-          onOpenPdfSideBySide={(title, url, isObjectUrl) =>
-            handleCreateDocumentFromPaper([], { title, url, isObjectUrl })
+          onOpenPdfSideBySide={(title, url, options) =>
+            handleCreateDocumentFromPaper([], {
+              title,
+              url,
+              isObjectUrl: options?.isObjectUrl,
+              arxivId: options?.arxivId,
+              file: options?.file,
+            })
           }
           onClose={() => setShowLauncherPaperModal(false)}
         />
