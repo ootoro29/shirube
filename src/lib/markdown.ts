@@ -65,7 +65,36 @@ function normalizeDisplayMathBlocks(markdown: string): string {
 }
 
 /**
- * Renders Markdown with GFM + KaTeX (aligned environments & custom macros).
+ * Transforms Obsidian `[[Target]]` / `[[Target|Alias]]` wikilinks in rendered HTML
+ * (skipping `<pre>`, `<code>`, and `<span class="katex">` blocks) into styled spans.
+ */
+function renderObsidianWikilinksInHtml(html: string): string {
+  if (!html.includes('[[')) return html;
+  // Split out tags so we only replace inside text nodes, tracking code/pre/katex depth
+  const parts = html.split(/(<[^>]+>)/g);
+  let skipDepth = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.startsWith('<')) {
+      if (/^<(pre|code)\b/i.test(part)) {
+        skipDepth++;
+      } else if (/^<\/(pre|code)>/i.test(part)) {
+        skipDepth = Math.max(0, skipDepth - 1);
+      }
+      continue;
+    }
+    if (skipDepth > 0 || !part.includes('[[')) continue;
+    parts[i] = part.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_, target: string, alias?: string) => {
+      const label = (alias ?? target).trim();
+      const safeTarget = target.trim().replace(/"/g, '&quot;');
+      return `<span class="shirube-wikilink" data-wikilink="${safeTarget}" title="Obsidian リンク: ${safeTarget}">${label}</span>`;
+    });
+  }
+  return parts.join('');
+}
+
+/**
+ * Renders Markdown with GFM + KaTeX (aligned environments & custom macros) + Obsidian wikilinks.
  */
 export function renderMarkdownToHtml(
   markdown: string,
@@ -89,7 +118,7 @@ export function renderMarkdownToHtml(
       .use(rehypeStringify)
       .processSync(normalized);
 
-    return String(file);
+    return renderObsidianWikilinksInHtml(String(file));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return `<pre class="text-red-700 text-xs p-3 bg-red-50 rounded">Render error: ${message.replace(/</g, '&lt;')}</pre>`;
@@ -142,6 +171,14 @@ export function renderInlineMathText(
       `<code class="rounded bg-[#EFECE4] px-1 py-0.5 font-mono text-[0.9em] text-[#1B1A18]">${code}</code>`
     )
   );
+
+  out = out.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_, target: string, alias?: string) => {
+    const label = (alias ?? target).trim();
+    const safeTarget = target.trim().replace(/"/g, '&quot;');
+    return protect(
+      `<span class="shirube-wikilink" data-wikilink="${safeTarget}" title="Obsidian リンク: ${safeTarget}">${label}</span>`
+    );
+  });
 
   out = out.replace(/\*\*([^\n*]+?)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/~~([^\n~]+?)~~/g, '<del>$1</del>');

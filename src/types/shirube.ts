@@ -21,6 +21,8 @@ export interface NodeItem {
   content: string; // Markdown + LaTeX + 長文コードブロック
   /** このノートに添付された画像・図（個数無制限） */
   images?: ImageAttachment[];
+  /** Obsidian 等の外部ツールが付与した YAML Frontmatter (tags, aliases 等) を保持 */
+  extraFrontmatter?: Record<string, unknown>;
 }
 
 export interface DeckItem {
@@ -29,6 +31,8 @@ export interface DeckItem {
   title: string;
   subtitle: string;
   sections: DeckSection[];
+  /** Obsidian 等の外部ツールが付与した YAML Frontmatter (tags, aliases 等) を保持 */
+  extraFrontmatter?: Record<string, unknown>;
 }
 
 export type TreeChild = DeckItem | NodeItem;

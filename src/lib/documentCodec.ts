@@ -44,18 +44,48 @@ function sanitizePathSegment(name: string, fallback: string): string {
   return cleaned || fallback;
 }
 
+const SHIRUBE_DECK_FM_KEYS = new Set([
+  'shirube_type',
+  'shirube_schema',
+  'shirube_version',
+  'id',
+  'title',
+  'subtitle',
+  'updated',
+]);
+
+const SHIRUBE_NODE_FM_KEYS = new Set([
+  'shirube_type',
+  'id',
+  'title',
+  'status',
+  'updated',
+]);
+
+function extractExtraFrontmatter(
+  meta: Record<string, unknown>,
+  reservedKeys: Set<string>
+): Record<string, unknown> | undefined {
+  const extra: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta)) {
+    if (!reservedKeys.has(k) && v !== undefined) {
+      extra[k] = v;
+    }
+  }
+  return Object.keys(extra).length > 0 ? extra : undefined;
+}
+
 function serializeNodeMd(node: NodeItem): string {
+  const fmObj: Record<string, unknown> = {
+    ...(node.extraFrontmatter ?? {}),
+    shirube_type: 'node',
+    id: node.id,
+    title: node.title,
+    status: node.status,
+    updated: todayIsoDate(),
+  };
   const fm = yaml
-    .dump(
-      {
-        shirube_type: 'node',
-        id: node.id,
-        title: node.title,
-        status: node.status,
-        updated: todayIsoDate(),
-      },
-      { lineWidth: -1, quotingType: '"', forceQuotes: false }
-    )
+    .dump(fmObj, { lineWidth: -1, quotingType: '"', forceQuotes: false })
     .trimEnd();
   const imageLines =
     node.images && node.images.length > 0
@@ -159,6 +189,7 @@ export function serializeDocumentToFileMap(doc: ShirubeDocument): Map<string, st
 
   const writeDeck = (prefix: string, deck: DeckItem, isRoot: boolean) => {
     const fmObj: Record<string, unknown> = {
+      ...(deck.extraFrontmatter ?? {}),
       shirube_type: 'deck',
       ...(isRoot
         ? {
@@ -541,6 +572,7 @@ function parseDeckFromFileMap(
             const { meta: nMeta, body: nBody } = parseFrontmatter(nodeRaw);
             const fallbackNodeTitle = rawLabel.replace(/^(node|deck):\s*/i, '').trim() || '根拠';
             const status: ProofStatus = nMeta.status === 'verified' ? 'verified' : 'draft';
+            const nodeExtra = extractExtraFrontmatter(nMeta, SHIRUBE_NODE_FM_KEYS);
             currentClaim.children.push({
               kind: 'node',
               id:
@@ -553,6 +585,7 @@ function parseDeckFromFileMap(
                   : fallbackNodeTitle,
               status,
               content: nBody.trim(),
+              ...(nodeExtra ? { extraFrontmatter: nodeExtra } : {}),
             });
           }
         }
@@ -593,12 +626,15 @@ function parseDeckFromFileMap(
     });
   }
 
+  const deckExtra = extractExtraFrontmatter(meta, SHIRUBE_DECK_FM_KEYS);
+
   return {
     kind: 'deck',
     id: deckId,
     title,
     subtitle,
     sections,
+    ...(deckExtra ? { extraFrontmatter: deckExtra } : {}),
   };
 }
 
