@@ -13,7 +13,7 @@ import {
   serializeDocumentToFileMap,
 } from './documentCodec';
 import type { FsDirectoryHandleLike } from './fsSync';
-import { generateSlugId, generateWorkspaceId, todayIsoDate } from './slug';
+import { generateWorkspaceId, todayIsoDate } from './slug';
 import { makeId } from './tree';
 
 const FRONTMATTER_REGEX = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
@@ -107,10 +107,24 @@ function buildObsidianMocMarkdown(
   lines.push(`- 構成トップ: [[deck|${deck.title || 'deck'}]]`);
   lines.push('');
 
-  const renderDeckLinks = (targetDeck: DeckItem, prefix: string, depth: number) => {
-    const usedNodeSlugs = new Set<string>();
-    const usedDeckSlugs = new Set<string>();
-    const join = (rel: string) => (prefix ? `${prefix}/${rel}` : rel);
+  // Build exact id -> relative path index from the serialized fileMap so Japanese titles
+  // (which use random ASCII slugs) always resolve accurately in 00_INDEX.md.
+  const nodePathById = new Map<string, string>();
+  const deckPathById = new Map<string, string>();
+  for (const [relPath, content] of fileMap.entries()) {
+    const m = content.match(FRONTMATTER_REGEX);
+    if (!m) continue;
+    const idMatch = m[1].match(/^id:\s*"?([^"\r\n]+)"?/m);
+    if (!idMatch) continue;
+    const foundId = idMatch[1].trim();
+    if (relPath.endsWith('.node.md')) {
+      nodePathById.set(foundId, relPath.replace(/\.md$/i, ''));
+    } else if (relPath === 'deck.md' || relPath.endsWith('/deck.md')) {
+      deckPathById.set(foundId, relPath.replace(/\.md$/i, ''));
+    }
+  }
+
+  const renderDeckLinks = (targetDeck: DeckItem, depth: number) => {
     const headingPrefix = '#'.repeat(Math.min(6, depth + 2));
 
     for (const sec of targetDeck.sections) {
@@ -124,19 +138,15 @@ function buildObsidianMocMarkdown(
         }
         for (const child of claim.children) {
           if (child.kind === 'node') {
-            const slug = generateSlugId(child.title || child.id, usedNodeSlugs, 'node');
-            usedNodeSlugs.add(slug);
-            const relPath = join(`nodes/${slug}.node`);
-            if (fileMap.has(`${relPath}.md`)) {
-              lines.push(`  - [[${relPath}|${child.title || 'ノート'}]]`);
+            const relNoExt = nodePathById.get(child.id);
+            if (relNoExt) {
+              lines.push(`  - [[${relNoExt}|${child.title || 'ノート'}]]`);
             }
           } else {
-            const slug = generateSlugId(child.title || child.id, usedDeckSlugs, 'deck');
-            usedDeckSlugs.add(slug);
-            const subPrefix = join(`decks/${slug}`);
-            if (fileMap.has(`${subPrefix}/deck.md`)) {
-              lines.push(`  - [[${subPrefix}/deck|${child.title || 'サブ構成'}]]`);
-              renderDeckLinks(child, subPrefix, depth + 1);
+            const subDeckNoExt = deckPathById.get(child.id);
+            if (subDeckNoExt) {
+              lines.push(`  - [[${subDeckNoExt}|${child.title || 'サブ構成'}]]`);
+              renderDeckLinks(child, depth + 1);
             }
           }
         }
@@ -145,7 +155,7 @@ function buildObsidianMocMarkdown(
     }
   };
 
-  renderDeckLinks(deck, '', 0);
+  renderDeckLinks(deck, 0);
 
   return `---\n${fm}\n---\n\n${lines.join('\n').trimEnd()}\n`;
 }

@@ -1,0 +1,200 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { ShirubeDocument } from '@/types/shirube';
+import {
+  buildDocumentFromFileMap,
+  serializeDocumentToFileMap,
+} from '@/lib/documentCodec';
+import {
+  buildDocumentFromObsidianFileMap,
+  buildObsidianFileMap,
+  buildObsidianOpenUri,
+} from '@/lib/obsidian';
+import {
+  collectWikilinkTargets,
+  extractWikilinkNames,
+  findBacklinksForNode,
+  resolveWikilinkTarget,
+} from '@/lib/wikilinks';
+import { formatKey } from '@/lib/editorSettings';
+
+function makeSampleDoc(): ShirubeDocument {
+  return {
+    id: 'doc-test-1',
+    isDemo: false,
+    updatedAt: '2026-12-11T00:00:00.000Z',
+    macros: { '\\R': '\\mathbb{R}' },
+    root: {
+      kind: 'deck',
+      id: 'deck-root',
+      title: '線形代数の基礎',
+      subtitle: '固有値と対角化',
+      extraFrontmatter: {
+        tags: ['linear-algebra', 'study'],
+      },
+      sections: [
+        {
+          id: 'sec-1',
+          heading: '実対称行列の性質',
+          claims: [
+            {
+              id: 'claim-1',
+              topicSentence: '異なる固有値に属する固有ベクトルは直交する',
+              keyFormula: '(\\lambda_1 - \\lambda_2)\\langle v_1, v_2 \\rangle = 0',
+              keyCode: { language: 'python', code: 'import numpy as np\nprint(np.linalg.eigh(A))' },
+              keyBullets: '- 前提: $A^\\top = A$\n- 結論: $v_1 \\perp v_2$',
+              children: [
+                {
+                  kind: 'node',
+                  id: 'node-orth',
+                  title: '直交性の証明',
+                  status: 'verified',
+                  content: '詳細は [[スペクトル定理]] を参照。\n\n```python\n# [[コード内は無視]]\n```',
+                  extraFrontmatter: {
+                    tags: ['proof'],
+                    source: 'Strang',
+                  },
+                },
+                {
+                  kind: 'deck',
+                  id: 'deck-sub',
+                  title: '補題集',
+                  subtitle: '補助定理',
+                  sections: [
+                    {
+                      id: 'sec-sub-1',
+                      heading: '実固有値性',
+                      claims: [
+                        {
+                          id: 'claim-sub-1',
+                          topicSentence: '実対称行列の固有値はすべて実数',
+                          keyFormula: '\\lambda = \\overline{\\lambda}',
+                          children: [
+                            {
+                              kind: 'node',
+                              id: 'node-spec',
+                              title: 'スペクトル定理',
+                              status: 'draft',
+                              content: '[[直交性の証明]] を使って帰納法で示す。',
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+test('documentCodec round-trip preserves tree, formulas, code, bullets, and Obsidian extraFrontmatter', () => {
+  const original = makeSampleDoc();
+  const fileMap = serializeDocumentToFileMap(original);
+
+  assert.ok(fileMap.has('_macros.json'));
+  assert.ok(fileMap.has('deck.md'));
+
+  const restored = buildDocumentFromFileMap(fileMap);
+  assert.equal(restored.root.title, '線形代数の基礎');
+  assert.equal(restored.root.subtitle, '固有値と対角化');
+  assert.deepEqual(restored.root.extraFrontmatter?.tags, ['linear-algebra', 'study']);
+  assert.equal(restored.macros['\\R'], '\\mathbb{R}');
+
+  const claim = restored.root.sections[0].claims[0];
+  assert.equal(claim.topicSentence, '異なる固有値に属する固有ベクトルは直交する');
+  assert.equal(claim.keyFormula, '(\\lambda_1 - \\lambda_2)\\langle v_1, v_2 \\rangle = 0');
+  assert.equal(claim.keyCode?.language, 'python');
+  assert.ok(claim.keyCode?.code.includes('np.linalg.eigh'));
+  assert.ok(claim.keyBullets?.includes('$A^\\top = A$'));
+
+  const node = claim.children.find((c) => c.kind === 'node');
+  assert.ok(node && node.kind === 'node');
+  assert.equal(node.title, '直交性の証明');
+  assert.equal(node.status, 'verified');
+  assert.deepEqual(node.extraFrontmatter?.tags, ['proof']);
+  assert.equal(node.extraFrontmatter?.source, 'Strang');
+
+  const subDeck = claim.children.find((c) => c.kind === 'deck');
+  assert.ok(subDeck && subDeck.kind === 'deck');
+  assert.equal(subDeck.title, '補題集');
+  assert.equal(subDeck.sections[0].claims[0].children[0].title, 'スペクトル定理');
+});
+
+test('Obsidian export generates 00_INDEX.md MOC and injects aliases for title-based wikilinks', () => {
+  const doc = makeSampleDoc();
+  const files = buildObsidianFileMap(doc);
+
+  const moc = files.get('00_INDEX.md');
+  assert.ok(moc, '00_INDEX.md should be generated');
+  assert.ok(moc.includes('[[deck|線形代数の基礎]]'));
+  assert.ok(moc.includes('直交性の証明'));
+  assert.ok(moc.includes('スペクトル定理'));
+
+  const nodePath = Array.from(files.keys()).find((k) => k.endsWith('.node.md'));
+  assert.ok(nodePath);
+  const nodeMd = files.get(nodePath)!;
+  assert.ok(nodeMd.includes('aliases:'), 'aliases frontmatter should be auto-injected');
+  assert.ok(nodeMd.includes('直交性の証明'));
+
+  const uri = buildObsidianOpenUri('StudyVault', 'Shirube/00_INDEX.md');
+  assert.equal(uri, 'obsidian://open?vault=StudyVault&file=Shirube%2F00_INDEX.md');
+});
+
+test('Obsidian importer converts plain .md notes into structured Shirube sections and preserves frontmatter', () => {
+  const rawMap = new Map<string, string>([
+    [
+      'Study/Math/eigen.md',
+      '---\ntags:\n  - math\naliases:\n  - EVD\n---\n# 固有値分解\n\n$A = P \\Lambda P^{-1}$',
+    ],
+    [
+      'Study/CS/rl.md',
+      '# 強化学習\n\n[[固有値分解]] も参照。',
+    ],
+  ]);
+
+  const imported = buildDocumentFromObsidianFileMap(rawMap, 'Fallback');
+  assert.equal(imported.root.title, 'Study');
+  assert.equal(imported.root.sections.length, 2);
+
+  const mathSec = imported.root.sections.find((s) => s.heading === 'Math');
+  assert.ok(mathSec);
+  const eigenNode = mathSec.claims[0].children[0];
+  assert.equal(eigenNode.kind, 'node');
+  if (eigenNode.kind === 'node') {
+    assert.equal(eigenNode.title, '固有値分解');
+    assert.deepEqual(eigenNode.extraFrontmatter?.tags, ['math']);
+    assert.deepEqual(eigenNode.extraFrontmatter?.aliases, ['EVD']);
+  }
+});
+
+test('wikilinks helper extracts links outside code fences, resolves targets, and finds backlinks', () => {
+  const doc = makeSampleDoc();
+  const targets = collectWikilinkTargets(doc.root);
+
+  const specTarget = resolveWikilinkTarget('スペクトル定理', targets);
+  assert.ok(specTarget);
+  assert.equal(specTarget.kind, 'node');
+  assert.equal(specTarget.nodeId, 'node-spec');
+  assert.deepEqual(specTarget.deckPath, ['deck-root', 'deck-sub']);
+
+  const extracted = extractWikilinkNames(
+    '本文 [[A]] と [[B|別名]]\n```\n[[CODE_IGNORED]]\n```'
+  );
+  assert.deepEqual(extracted, ['A', 'B']);
+
+  const backlinks = findBacklinksForNode(doc.root, 'node-spec', 'スペクトル定理');
+  assert.equal(backlinks.length, 1);
+  assert.equal(backlinks[0].title, '直交性の証明');
+});
+
+test('formatKey outputs Windows-first and Mac shortcut labels accurately', () => {
+  assert.equal(formatKey({ mod: true, key: 'K' }, 'windows'), 'Ctrl+K');
+  assert.equal(formatKey({ alt: true, key: '←' }, 'windows'), 'Alt+←');
+  assert.equal(formatKey({ mod: true, key: 'K' }, 'mac'), '⌘K');
+  assert.equal(formatKey({ alt: true, key: '←' }, 'mac'), '⌥←');
+});

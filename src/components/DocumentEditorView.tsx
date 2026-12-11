@@ -26,6 +26,7 @@ import {
   Package,
   Plus,
   Presentation,
+  Printer,
   Redo2,
   Search,
   Shapes,
@@ -66,6 +67,7 @@ import {
   exportDocumentToObsidianZip,
   loadSavedObsidianVaultName,
 } from '@/lib/obsidian';
+import { printDeckAsSinglePdf } from '@/lib/printExport';
 import {
   collectWikilinkTargets,
   findBacklinksForNode,
@@ -2439,6 +2441,26 @@ export default function DocumentEditorView({
                       </div>
                       <div className="text-[11px] text-[#6E6A63]">
                         [[Wikilink]] 目次 00_INDEX.md 付きで Vault へそのまま配置
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      void printDeckAsSinglePdf(currentDeck, document.macros).catch(
+                        () => notify('PDF / 印刷ビューの作成に失敗しました')
+                      );
+                    }}
+                    className="mt-0.5 flex w-full items-start gap-2.5 border-t border-[#F0EDE6] px-2.5 py-2 text-left transition hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <Printer className="mt-0.5 h-4 w-4 shrink-0 text-[#1B1A18]" />
+                    <div>
+                      <div className="text-xs font-semibold text-[#1B1A18]">
+                        印刷 / PDF 保存（1構造まとめ）
+                      </div>
+                      <div className="text-[11px] text-[#6E6A63]">
+                        現在の構成・数式・図・全ノートを 1 つの見返し用 PDF へ
                       </div>
                     </div>
                   </button>

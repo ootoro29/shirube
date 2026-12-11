@@ -811,7 +811,7 @@ export default function AgentChatPopup({
                       Web版では「直接API」タブも利用可
                     </span>
                     <a
-                      href="/guide/#agent-tips"
+                      href="/guide/agent/#agent-tips"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="font-medium text-[#2B4C7E] underline underline-offset-2"
