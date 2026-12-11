@@ -44,6 +44,15 @@ export interface BridgeHealthResponse {
 export interface AgentFileChange {
   path: string;
   status: 'added' | 'modified' | 'deleted';
+  addedLines?: number;
+  removedLines?: number;
+  preview?: string;
+}
+
+export interface AgentProgressLog {
+  time: string;
+  kind: 'status' | 'tool' | 'text';
+  text: string;
 }
 
 export interface AgentChatMessage {
@@ -52,11 +61,32 @@ export interface AgentChatMessage {
   content: string;
   timestamp: string;
   usedModel?: string | null;
+  logs?: AgentProgressLog[];
   changedPaths?: AgentFileChange[];
   /** Snapshot of the document immediately before this agent turn, enabling 1-click Undo */
   undoSnapshot?: ShirubeDocument;
   reverted?: boolean;
   error?: boolean;
+}
+
+export interface AgentChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  cliSessionId: string | null;
+  messages: AgentChatMessage[];
+}
+
+export interface AgentEditHistoryEntry {
+  id: string;
+  timestamp: string;
+  prompt: string;
+  agentLabel: string;
+  usedModel: string | null;
+  changedPaths: AgentFileChange[];
+  reverted?: boolean;
+  beforeSnapshot?: ShirubeDocument;
 }
 
 export const API_PROVIDER_PRESETS: Record<
@@ -125,6 +155,99 @@ export const DEFAULT_AGENT_CHAT_CONFIG: AgentChatConfig = {
 };
 
 const STORAGE_KEY = 'shirube-agent-chat-config-v1';
+const SESSIONS_KEY_PREFIX = 'shirube-agent-sessions-v1:';
+const EDIT_HISTORY_KEY_PREFIX = 'shirube-agent-edit-history-v1:';
+
+export function cleanAgentReplyMarkdown(raw: string): string {
+  // Replace local temp workspace file:/// links with clean inline code badges
+  return raw.replace(
+    /\[([^\]]+)\]\(file:\/\/\/[^)]*shirube-agent-workspaces\/[^)]*\)/g,
+    '`$1`'
+  );
+}
+
+export function loadChatSessions(docId: string): AgentChatSession[] {
+  if (typeof window === 'undefined' || !docId) return [];
+  try {
+    const raw = window.localStorage.getItem(`${SESSIONS_KEY_PREFIX}${docId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as AgentChatSession[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveChatSessions(
+  docId: string,
+  sessions: AgentChatSession[]
+): void {
+  if (typeof window === 'undefined' || !docId) return;
+  try {
+    // Strip heavy undoSnapshots from persisted sessions to avoid localStorage quota issues
+    const trimmed = sessions.slice(0, 15).map((s) => ({
+      ...s,
+      messages: s.messages.slice(-40).map((m) => {
+        const { undoSnapshot: _omit, ...rest } = m;
+        void _omit;
+        return rest;
+      }),
+    }));
+    window.localStorage.setItem(
+      `${SESSIONS_KEY_PREFIX}${docId}`,
+      JSON.stringify(trimmed)
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadAiEditHistory(docId: string): AgentEditHistoryEntry[] {
+  if (typeof window === 'undefined' || !docId) return [];
+  try {
+    const raw = window.localStorage.getItem(`${EDIT_HISTORY_KEY_PREFIX}${docId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as AgentEditHistoryEntry[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAiEditHistory(
+  docId: string,
+  entries: AgentEditHistoryEntry[]
+): void {
+  if (typeof window === 'undefined' || !docId) return;
+  try {
+    // Keep snapshots only for the 3 most recent entries to stay well within localStorage quota
+    const trimmed = entries.slice(0, 30).map((entry, idx) => {
+      if (idx < 3) return entry;
+      const { beforeSnapshot: _omit, ...rest } = entry;
+      void _omit;
+      return rest;
+    });
+    window.localStorage.setItem(
+      `${EDIT_HISTORY_KEY_PREFIX}${docId}`,
+      JSON.stringify(trimmed)
+    );
+  } catch {
+    // Fallback: retry without snapshots if quota exceeded
+    try {
+      const lite = entries.slice(0, 20).map((entry) => {
+        const { beforeSnapshot: _omit, ...rest } = entry;
+        void _omit;
+        return rest;
+      });
+      window.localStorage.setItem(
+        `${EDIT_HISTORY_KEY_PREFIX}${docId}`,
+        JSON.stringify(lite)
+      );
+    } catch {
+      // ignore
+    }
+  }
+}
 
 export function loadAgentChatConfig(): AgentChatConfig {
   if (typeof window === 'undefined') return DEFAULT_AGENT_CHAT_CONFIG;
@@ -264,14 +387,16 @@ async function sendViaLocalBridge(params: {
   message: string;
   focusContext: string;
   sessionId: string | null;
+  onProgress?: (log: AgentProgressLog) => void;
 }): Promise<{
   reply: string;
   sessionId: string | null;
   usedModel: string | null;
   updatedDoc: ShirubeDocument | null;
   changedPaths: AgentFileChange[];
+  logs: AgentProgressLog[];
 }> {
-  const { config, document, message, focusContext, sessionId } = params;
+  const { config, document, message, focusContext, sessionId, onProgress } = params;
   const cleanUrl = config.bridgeUrl.replace(/\/+$/, '');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -280,23 +405,19 @@ async function sendViaLocalBridge(params: {
     headers.Authorization = `Bearer ${config.bridgeToken.trim()}`;
   }
 
-  const res = await fetch(`${cleanUrl}/api/chat`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      agent: config.bridgeAgent,
-      model: config.bridgeModel,
-      customCommand: config.customCommand,
-      docId: document.id,
-      message,
-      focusContext,
-      sessionId,
-      files: serializeFilesObject(document),
-      rulesContent: buildAgentRuleFileContent('agents_md'),
-    }),
+  const requestBody = JSON.stringify({
+    agent: config.bridgeAgent,
+    model: config.bridgeModel,
+    customCommand: config.customCommand,
+    docId: document.id,
+    message,
+    focusContext,
+    sessionId,
+    files: serializeFilesObject(document),
+    rulesContent: buildAgentRuleFileContent('agents_md'),
   });
 
-  const data = (await res.json().catch(() => ({}))) as {
+  type BridgeDonePayload = {
     ok?: boolean;
     error?: string;
     reply?: string;
@@ -304,11 +425,94 @@ async function sendViaLocalBridge(params: {
     usedModel?: string | null;
     files?: Record<string, string>;
     changedPaths?: AgentFileChange[];
+    logs?: AgentProgressLog[];
   };
 
-  if (!res.ok || !data.ok) {
+  let data: BridgeDonePayload | null = null;
+  const collectedLogs: AgentProgressLog[] = [];
+
+  // Prefer SSE streaming endpoint for real-time progress logs
+  const streamRes = await fetch(`${cleanUrl}/api/chat-stream`, {
+    method: 'POST',
+    headers,
+    body: requestBody,
+  });
+
+  if (streamRes.status === 404) {
+    // Fallback to legacy non-streaming /api/chat
+    const res = await fetch(`${cleanUrl}/api/chat`, {
+      method: 'POST',
+      headers,
+      body: requestBody,
+    });
+    data = (await res.json().catch(() => ({}))) as BridgeDonePayload;
+    if (!res.ok || !data.ok) {
+      throw new Error(
+        data.error || `ローカルブリッジとの通信に失敗しました (HTTP ${res.status})`
+      );
+    }
+  } else if (!streamRes.ok) {
+    const errObj = (await streamRes.json().catch(() => ({}))) as { error?: string };
     throw new Error(
-      data.error || `ローカルブリッジとの通信に失敗しました (HTTP ${res.status})`
+      errObj.error || `ローカルブリッジとの通信に失敗しました (HTTP ${streamRes.status})`
+    );
+  } else if (streamRes.body) {
+    const reader = streamRes.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+
+      const chunks = buf.split('\n\n');
+      buf = chunks.pop() ?? '';
+
+      for (const chunk of chunks) {
+        let eventName = 'message';
+        const dataLines: string[] = [];
+        for (const line of chunk.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (dataLines.length === 0) continue;
+        const jsonText = dataLines.join('\n');
+        try {
+          const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+          if (eventName === 'log') {
+            const logEntry: AgentProgressLog = {
+              time: String(parsed.time || new Date().toISOString()),
+              kind:
+                parsed.kind === 'tool' || parsed.kind === 'text'
+                  ? parsed.kind
+                  : 'status',
+              text: String(parsed.text || ''),
+            };
+            if (logEntry.text) {
+              collectedLogs.push(logEntry);
+              onProgress?.(logEntry);
+            }
+          } else if (eventName === 'done') {
+            data = parsed as BridgeDonePayload;
+          } else if (eventName === 'error') {
+            throw new Error(
+              String(parsed.error || 'エージェントの実行中にエラーが発生しました。')
+            );
+          }
+        } catch (err) {
+          if (eventName === 'error') throw err;
+        }
+      }
+    }
+  }
+
+  if (!data || !data.ok) {
+    throw new Error(
+      data?.error || 'ローカルブリッジからの完了応答を受け取れませんでした。'
     );
   }
 
@@ -331,6 +535,7 @@ async function sendViaLocalBridge(params: {
     usedModel: data.usedModel ?? (config.bridgeModel || null),
     updatedDoc,
     changedPaths,
+    logs: data.logs && data.logs.length > 0 ? data.logs : collectedLogs,
   };
 }
 
@@ -494,15 +699,23 @@ export async function sendAgentChatTurn(params: {
   history: AgentChatMessage[];
   focusContext: string;
   sessionId: string | null;
+  onProgress?: (log: AgentProgressLog) => void;
 }): Promise<{
   reply: string;
   sessionId: string | null;
   usedModel: string | null;
   updatedDoc: ShirubeDocument | null;
   changedPaths: AgentFileChange[];
+  logs: AgentProgressLog[];
 }> {
   if (params.config.mode === 'bridge') {
     return sendViaLocalBridge(params);
   }
-  return sendViaDirectApi(params);
+  params.onProgress?.({
+    time: new Date().toISOString(),
+    kind: 'status',
+    text: `${params.config.apiModel || 'API'} へリクエスト送信中...`,
+  });
+  const res = await sendViaDirectApi(params);
+  return { ...res, logs: [] };
 }
