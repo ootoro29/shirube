@@ -7,7 +7,9 @@ import {
   Cloud,
   Copy,
   FolderOpen,
+  Pin,
   Plus,
+  Search,
   Trash2,
   Upload,
   User,
@@ -34,6 +36,7 @@ interface LauncherViewProps {
   onOpenDemo: (demoId: string) => void;
   onCreateDocument: (title: string) => void;
   onOpenDocument: (doc: ShirubeDocument) => void;
+  onTogglePinDocument: (doc: ShirubeDocument) => void;
   onDuplicateDocument: (doc: ShirubeDocument) => void;
   onDeleteDocument: (id: string) => void;
   onImportFile: (file: File) => Promise<void>;
@@ -69,6 +72,7 @@ export default function LauncherView({
   onOpenDemo,
   onCreateDocument,
   onOpenDocument,
+  onTogglePinDocument,
   onDuplicateDocument,
   onDeleteDocument,
   onImportFile,
@@ -76,7 +80,28 @@ export default function LauncherView({
   onImportDataTransfer,
 }: LauncherViewProps) {
   const [newTitle, setNewTitle] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [dragging, setDragging] = useState(false);
+
+  const filteredDocuments = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = q
+      ? documents.filter((d) => {
+          const folder = dirBindingNames[d.id] ?? '';
+          return (
+            d.root.title.toLowerCase().includes(q) ||
+            d.root.subtitle.toLowerCase().includes(q) ||
+            folder.toLowerCase().includes(q)
+          );
+        })
+      : documents;
+    return [...list].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+        return a.pinned ? -1 : 1;
+      }
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+  }, [documents, dirBindingNames, searchQuery]);
   const [importError, setImportError] = useState<string | null>(null);
   const dirInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -233,11 +258,27 @@ export default function LauncherView({
 
         {/* Saved User Documents */}
         <section className="py-8">
-          <div className="mb-3 flex items-baseline justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8F8A80]">
-              保存済みの文書
+              保存済みの文書 ({documents.length})
             </h2>
-            <span className="text-[11px] text-[#8F8A80]">IndexedDB 自動保存</span>
+            <div className="flex items-center gap-3">
+              {documents.length > 0 && (
+                <div className="flex items-center gap-1.5 border-b border-[#CFC9BC] px-1 py-0.5 text-xs">
+                  <Search className="h-3 w-3 text-[#8F8A80]" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="文書を検索..."
+                    className="w-36 bg-transparent text-xs text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none sm:w-48"
+                  />
+                </div>
+              )}
+              <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
+                IndexedDB 自動保存
+              </span>
+            </div>
           </div>
 
           {loading ? (
@@ -246,9 +287,13 @@ export default function LauncherView({
             <p className="border-t border-[#E6E2D8] py-6 text-xs text-[#8F8A80]">
               保存済みの文書はまだありません。ディレクトリや ZIP のドロップでも読み込めます。
             </p>
+          ) : filteredDocuments.length === 0 ? (
+            <p className="border-t border-[#E6E2D8] py-6 text-xs text-[#8F8A80]">
+              「{searchQuery}」に一致する文書はありません。
+            </p>
           ) : (
             <ul className="divide-y divide-[#E6E2D8] border-t border-b border-[#E6E2D8]">
-              {documents.map((doc) => {
+              {filteredDocuments.map((doc) => {
                 const stats = computeTreeStats(doc.root);
                 return (
                   <li
@@ -260,8 +305,13 @@ export default function LauncherView({
                       onClick={() => onOpenDocument(doc)}
                       className="min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      <div className="font-editorial truncate text-base font-medium text-[#1B1A18] group-hover:text-[#2B4C7E]">
-                        {doc.root.title}
+                      <div className="flex items-center gap-2">
+                        {doc.pinned && (
+                          <Pin className="h-3 w-3 shrink-0 text-[#2B4C7E]" />
+                        )}
+                        <span className="font-editorial truncate text-base font-medium text-[#1B1A18] group-hover:text-[#2B4C7E]">
+                          {doc.root.title}
+                        </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-4 text-[11px] text-[#8F8A80]">
                         <span>構成 {stats.deckCount}</span>
@@ -280,6 +330,18 @@ export default function LauncherView({
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1 opacity-70 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinDocument(doc)}
+                        title={doc.pinned ? 'ピン留めを解除' : '上部にピン留め'}
+                        className={`p-1.5 cursor-pointer ${
+                          doc.pinned
+                            ? 'text-[#2B4C7E]'
+                            : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                        }`}
+                      >
+                        <Pin className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => onDuplicateDocument(doc)}

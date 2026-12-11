@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  Bookmark,
+  BookOpen,
   Bot,
   ChevronDown,
   ChevronRight,
@@ -18,15 +20,18 @@ import {
   GitBranch,
   ImagePlus,
   Minus,
+  MoreHorizontal,
   Package,
   Plus,
   Presentation,
+  Redo2,
+  Search,
   Shapes,
   Share2,
   Sigma,
   SlidersHorizontal,
   Trash2,
-  BookOpen,
+  Undo2,
 } from 'lucide-react';
 import type {
   ClaimItem,
@@ -72,7 +77,9 @@ import GroupNodesModal from './GroupNodesModal';
 import ImageGallery from './ImageGallery';
 import MacroModal from './MacroModal';
 import MarkdownPreview from './MarkdownPreview';
+import QuickSearchModal from './QuickSearchModal';
 import ShareModal from './ShareModal';
+import type { SearchHit } from '@/lib/search';
 import ShirubeLogo from './ShirubeLogo';
 import SlideViewerModal from './SlideViewerModal';
 import SmartMarkdownTextarea from './SmartMarkdownTextarea';
@@ -166,6 +173,7 @@ interface ClaimRowProps {
   macros: Record<string, string>;
   editorSettings: EditorSettings;
   onUpdate: (patch: Partial<ClaimItem>) => void;
+  onInsertAfter: () => void;
   onMove: (dir: -1 | 1) => void;
   onDelete: () => void;
   onOpenNode: (nodeId: string) => void;
@@ -186,6 +194,7 @@ function ClaimRow({
   macros,
   editorSettings,
   onUpdate,
+  onInsertAfter,
   onMove,
   onDelete,
   onOpenNode,
@@ -293,11 +302,16 @@ function ClaimRow({
                 if (claim.topicSentence.trim()) setEditingSentence(false);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && claim.topicSentence.trim()) {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  if (claim.topicSentence.trim()) setEditingSentence(false);
+                  onInsertAfter();
+                } else if (e.key === 'Enter' && claim.topicSentence.trim()) {
                   setEditingSentence(false);
                 }
               }}
-              placeholder="トピックセンテンス（1文の主張、$...$ で数式可）"
+              placeholder="トピックセンテンス（1文の主張、$...$ で数式可 · Ctrl/Cmd+Enter で次の主張を追加）"
               className="font-editorial w-full border-b border-[#2B4C7E] bg-transparent pb-0.5 text-[16px] leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none"
             />
           ) : (
@@ -522,6 +536,30 @@ function ClaimRow({
                 <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]/70" />
               )}
               <span>{summaryLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onAddChildNode}
+              title="この主張に新しいノートを即追加して開く"
+              className="inline-flex items-center gap-0.5 font-medium text-[#2B4C7E] opacity-80 transition sm:opacity-0 sm:group-hover:opacity-100 hover:underline cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+              <span>ノート</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onUpdate({ needsReview: !claim.needsReview })}
+              title={claim.needsReview ? '要復習マークを外す' : '復習マークをつける'}
+              className={`inline-flex items-center gap-0.5 transition cursor-pointer ${
+                claim.needsReview
+                  ? 'bg-[#B7791F]/15 px-1.5 py-0.2 font-medium text-[#8A5A12]'
+                  : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#8A5A12]'
+              }`}
+            >
+              <Bookmark className="h-3 w-3" />
+              <span>{claim.needsReview ? '要復習' : '復習'}</span>
             </button>
 
             <button
@@ -783,9 +821,14 @@ export default function DocumentEditorView({
   const [showSlideViewer, setShowSlideViewer] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showAgentChat, setShowAgentChat] = useState(false);
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [undoStack, setUndoStack] = useState<ShirubeDocument[]>([]);
+  const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
+  const lastUndoAtRef = useRef<number>(0);
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(
     DEFAULT_EDITOR_SETTINGS
   );
@@ -914,12 +957,50 @@ export default function DocumentEditorView({
     }, 3000);
   };
 
-  // Keyboard shortcuts: Cmd/Ctrl + S (save feedback), Cmd/Ctrl + =/-/0 (editor zoom)
+  const handleUndo = React.useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setRedoStack((r) => [...r.slice(-39), structuredClone(document)]);
+      onChangeDocument(() => target);
+      notify('直前の操作を元に戻しました');
+      return prev.slice(0, -1);
+    });
+  }, [document, onChangeDocument]);
+
+  const handleRedo = React.useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setUndoStack((u) => [...u.slice(-39), structuredClone(document)]);
+      onChangeDocument(() => target);
+      notify('操作をやり直しました');
+      return prev.slice(0, -1);
+    });
+  }, [document, onChangeDocument]);
+
+  // Keyboard shortcuts: Cmd/Ctrl + K (Quick Search), Cmd/Ctrl + S (save), Cmd/Ctrl + Z/Shift+Z (Undo/Redo), Cmd/Ctrl + =/-/0 (zoom)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       const key = e.key.toLowerCase();
-      if (key === 's') {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      if (key === 'k') {
+        e.preventDefault();
+        setShowQuickSearch((v) => !v);
+      } else if (key === 'z' && !isTextInput) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      } else if (key === 'y' && !isTextInput) {
+        e.preventDefault();
+        handleRedo();
+      } else if (key === 's') {
         e.preventDefault();
         if (linkedDirHandle) {
           void writeDocumentToDirectoryHandle(linkedDirHandle, document)
@@ -945,14 +1026,63 @@ export default function DocumentEditorView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [linkedDirHandle, document]);
+  }, [linkedDirHandle, document, handleUndo, handleRedo]);
 
   const mutateCurrentDeck = (updater: (d: DeckItem) => DeckItem) => {
+    const now = Date.now();
+    if (now - lastUndoAtRef.current > 700) {
+      lastUndoAtRef.current = now;
+      setUndoStack((prev) => [...prev.slice(-39), structuredClone(document)]);
+      setRedoStack([]);
+    }
     onChangeDocument((prev) => ({
       ...prev,
       updatedAt: new Date().toISOString(),
       root: updateDeckById(prev.root, currentDeck.id, updater),
     }));
+  };
+
+  const insertClaimAfter = (sectionId: string, afterIndex: number) => {
+    const newClaim: ClaimItem = {
+      id: makeId('claim'),
+      topicSentence: '',
+      keyFormula: '',
+      children: [],
+    };
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        const next = [...s.claims];
+        next.splice(afterIndex + 1, 0, newClaim);
+        return { ...s, claims: next };
+      }),
+    }));
+  };
+
+  const toggleClaimReviewInDeck = (targetDeckId: string, claimId: string) => {
+    onChangeDocument((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      root: updateDeckById(prev.root, targetDeckId, (d) => ({
+        ...d,
+        sections: d.sections.map((s) => ({
+          ...s,
+          claims: s.claims.map((c) =>
+            c.id === claimId ? { ...c, needsReview: !c.needsReview } : c
+          ),
+        })),
+      })),
+    }));
+  };
+
+  const handleSelectSearchHit = (hit: SearchHit) => {
+    setDeckPath(hit.deckPath);
+    if (hit.nodeId) {
+      setSelectedNodeId(hit.nodeId);
+    } else {
+      setSelectedNodeId(null);
+    }
   };
 
   // --- Deck & Section Mutations ---
@@ -1367,41 +1497,44 @@ export default function DocumentEditorView({
               <span className="truncate">再接続: {rememberedDirName}/</span>
             </button>
           ) : null}
+
+          {/* Quiet Undo / Redo */}
+          <div className="hidden items-center gap-0.5 pl-1 sm:inline-flex">
+            <button
+              type="button"
+              disabled={undoStack.length === 0}
+              onClick={handleUndo}
+              title="元に戻す (Ctrl/Cmd + Z)"
+              className="p-1 text-[#8F8A80] transition hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={redoStack.length === 0}
+              onClick={handleRedo}
+              title="やり直す (Ctrl/Cmd + Shift + Z)"
+              className="p-1 text-[#8F8A80] transition hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5 text-xs sm:gap-3.5">
-          {/* Compact Editor Zoom Controls */}
-          <div
-            aria-label="エディタの拡大・縮小"
-            className="inline-flex items-center border border-[#E6E2D8] bg-white text-[11px] text-[#5C5850]"
+          {/* Quick Search (Ctrl/Cmd + K) */}
+          <button
+            type="button"
+            onClick={() => setShowQuickSearch(true)}
+            title="文書内を横断検索 (Ctrl/Cmd + K)"
+            className="inline-flex items-center gap-1.5 border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
           >
-            <button
-              type="button"
-              onClick={() => stepZoom(-1)}
-              disabled={zoomPercent <= ZOOM_STEPS[0]}
-              title="縮小 (Ctrl/Cmd + -)"
-              className="px-1.5 py-0.5 transition hover:bg-[#F7F5F0] hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
-            >
-              <Minus className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => updateZoom(100)}
-              title="100% に戻す (Ctrl/Cmd + 0)"
-              className="min-w-[38px] border-x border-[#E6E2D8] px-1 py-0.5 text-center font-mono text-[10px] transition hover:bg-[#F7F5F0] hover:text-[#1B1A18] cursor-pointer"
-            >
-              {zoomPercent}%
-            </button>
-            <button
-              type="button"
-              onClick={() => stepZoom(1)}
-              disabled={zoomPercent >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
-              title="拡大 (Ctrl/Cmd + +)"
-              className="px-1.5 py-0.5 transition hover:bg-[#F7F5F0] hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-          </div>
+            <Search className="h-3 w-3" />
+            <span className="hidden sm:inline">検索</span>
+            <kbd className="hidden font-mono text-[9.5px] text-[#9E9990] md:inline">
+              ⌘K
+            </kbd>
+          </button>
 
           <button
             type="button"
@@ -1427,31 +1560,11 @@ export default function DocumentEditorView({
 
           <button
             type="button"
-            onClick={() => setShowMacroModal(true)}
-            title="カスタム LaTeX マクロ設定"
-            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
-          >
-            <Sigma className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">マクロ</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSettingsModal(true)}
-            title="エディタ補助設定（ショートカット・改行可視化・LaTeX補完・エラー表示）"
-            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">補助</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setShowAgentChat((v) => !v)}
             title={
               linkedDirHandle && liveSync.enabled
                 ? `エージェントチャット / 自動同期中: ${linkedDirHandle.name}`
-                : 'エージェントチャット（Claude Code / Codex / Gemini CLI / 直接API でチャット編集）'
+                : 'エージェントチャット（Antigravity / Claude Code / Codex / Gemini CLI / 直接API）'
             }
             className={`inline-flex items-center gap-1 transition cursor-pointer ${
               showAgentChat || (linkedDirHandle && liveSync.enabled)
@@ -1460,28 +1573,8 @@ export default function DocumentEditorView({
             }`}
           >
             <Bot className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">
-              {linkedDirHandle && liveSync.enabled ? 'AI同期中' : 'AIチャット'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenExternalSync}
-            title={
-              linkedDirHandle
-                ? `同期中: ${linkedDirHandle.name}`
-                : '外部サービス連携（ローカルフォルダ同期・GitHub・Google Drive）'
-            }
-            className={`inline-flex items-center gap-1 transition cursor-pointer ${
-              linkedDirHandle
-                ? 'font-medium text-[#2C5E47]'
-                : 'text-[#5C5850] hover:text-[#1B1A18]'
-            }`}
-          >
-            <Cloud className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">
-              {linkedDirHandle ? '同期済' : '連携'}
+              {linkedDirHandle && liveSync.enabled ? 'AI同期中' : 'AIチャット'}
             </span>
           </button>
 
@@ -1496,16 +1589,107 @@ export default function DocumentEditorView({
             </button>
           )}
 
-          <a
-            href="/guide/"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="導（Shirube）全機能の使い方ガイド・Web版Tips"
-            className="inline-flex items-center gap-1 text-[#5C5850] transition hover:text-[#1B1A18]"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">使い方</span>
-          </a>
+          {/* Secondary Tools / Settings Menu (keeps header serene while keeping all tools 1 click away) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowMoreMenu((v) => !v)}
+              title="表示倍率・マクロ・エディタ補助・外部連携・使い方"
+              aria-label="設定とその他メニュー"
+              className="inline-flex items-center gap-1 p-1 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+
+            {showMoreMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setShowMoreMenu(false)}
+                />
+                <div className="absolute right-0 z-30 mt-1.5 w-56 border border-[#CFC9BC] bg-white p-1.5 shadow-lg text-xs">
+                  {/* Zoom row */}
+                  <div className="flex items-center justify-between border-b border-[#ECE8DF] px-2 py-1.5 text-[11px] text-[#6E6A63]">
+                    <span>表示倍率</span>
+                    <div className="inline-flex items-center border border-[#E6E2D8] bg-[#FAF9F6]">
+                      <button
+                        type="button"
+                        onClick={() => stepZoom(-1)}
+                        disabled={zoomPercent <= ZOOM_STEPS[0]}
+                        className="px-1.5 py-0.5 hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateZoom(100)}
+                        className="min-w-[36px] border-x border-[#E6E2D8] px-1 py-0.5 text-center font-mono text-[10px] text-[#1B1A18] cursor-pointer"
+                      >
+                        {zoomPercent}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepZoom(1)}
+                        disabled={zoomPercent >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                        className="px-1.5 py-0.5 hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowMacroModal(true);
+                    }}
+                    className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <Sigma className="h-3.5 w-3.5 text-[#5C5850]" />
+                    カスタム LaTeX マクロ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowSettingsModal(true);
+                    }}
+                    className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#5C5850]" />
+                    エディタ補助設定
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      onOpenExternalSync();
+                    }}
+                    className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Cloud className="h-3.5 w-3.5 text-[#5C5850]" />
+                      外部サービス連携
+                    </span>
+                    {linkedDirHandle && (
+                      <span className="text-[10px] text-[#2C5E47]">接続中</span>
+                    )}
+                  </button>
+                  <a
+                    href="/guide/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setShowMoreMenu(false)}
+                    className="flex w-full items-center gap-2 border-t border-[#ECE8DF] mt-1 pt-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                    使い方ガイド・Web版Tips
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
 
           <div className="relative">
             <button
@@ -1739,6 +1923,7 @@ export default function DocumentEditorView({
                           onUpdate={(patch) =>
                             updateClaim(section.id, claim.id, patch)
                           }
+                          onInsertAfter={() => insertClaimAfter(section.id, cIdx)}
                           onMove={(dir) => moveClaim(section.id, cIdx, dir)}
                           onDelete={() => deleteClaim(section.id, claim.id)}
                           onOpenNode={(nodeId) => setSelectedNodeId(nodeId)}
@@ -1893,10 +2078,19 @@ export default function DocumentEditorView({
         />
       )}
 
+      {showQuickSearch && (
+        <QuickSearchModal
+          document={document}
+          onSelectHit={handleSelectSearchHit}
+          onClose={() => setShowQuickSearch(false)}
+        />
+      )}
+
       {showSlideViewer && (
         <SlideViewerModal
           rootDeck={currentDeck}
           macros={document.macros}
+          onToggleClaimReview={toggleClaimReviewInDeck}
           onClose={() => setShowSlideViewer(false)}
         />
       )}

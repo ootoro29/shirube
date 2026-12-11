@@ -544,6 +544,15 @@ export default function ShirubeApp() {
     void saveDocument(doc).then(() => refreshDocuments());
   };
 
+  const handleTogglePinDocument = async (source: ShirubeDocument) => {
+    const updated: ShirubeDocument = {
+      ...source,
+      pinned: !source.pinned,
+    };
+    setDocuments((prev) => prev.map((d) => (d.id === source.id ? updated : d)));
+    void saveDocument(updated).then(() => refreshDocuments());
+  };
+
   const handleDuplicateDocument = async (source: ShirubeDocument) => {
     const copy: ShirubeDocument = {
       ...structuredClone(source),
@@ -729,6 +738,7 @@ export default function ShirubeApp() {
             handleUnlinkDirectory();
             setActiveDoc(doc);
           }}
+          onTogglePinDocument={(doc) => void handleTogglePinDocument(doc)}
           onDuplicateDocument={(doc) => void handleDuplicateDocument(doc)}
           onDeleteDocument={(id) => void handleDeleteDocument(id)}
           onImportFile={handleImportFile}
