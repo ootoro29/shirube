@@ -1,13 +1,22 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import 'katex/dist/katex.min.css';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: '導 — Shirube',
   description: '導（Shirube）— 木構造の構造化エディタ',
+  manifest: '/manifest.webmanifest',
   icons: {
-    icon: '/favicon.svg',
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: '/icon-192.png',
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#F7F5F0',
 };
 
 export default function RootLayout({

@@ -42,6 +42,22 @@ import ExternalSyncModal from './ExternalSyncModal';
 import SupportModal from './SupportModal';
 import SupportPlanModal from './SupportPlanModal';
 
+interface LaunchFileHandleLike {
+  getFile: () => Promise<File>;
+}
+
+interface LaunchParamsLike {
+  files?: LaunchFileHandleLike[];
+}
+
+interface LaunchQueueWindow extends Window {
+  launchQueue?: {
+    setConsumer: (
+      consumer: (launchParams: LaunchParamsLike) => void | Promise<void>
+    ) => void;
+  };
+}
+
 function createSampleCopy(demoId: string): ShirubeDocument {
   const base =
     demoId === DEMO_CALCULUS_ID
@@ -120,6 +136,54 @@ export default function ShirubeApp() {
             err instanceof Error ? err.message : '無効なリポジトリ指定です。'
           );
         }
+      }
+      // Register minimal Service Worker for PWA installability & OS .shirube file association
+      if ('serviceWorker' in navigator) {
+        void navigator.serviceWorker.register('/sw.js').catch(() => {
+          // Ignore SW registration failures (e.g. non-secure origins or private browsing)
+        });
+      }
+
+      // PWA File Handling API: open double-clicked .shirube files directly
+      const launchWin = window as LaunchQueueWindow;
+      if (launchWin.launchQueue?.setConsumer) {
+        launchWin.launchQueue.setConsumer(async (launchParams) => {
+          const handles = launchParams.files ?? [];
+          if (handles.length === 0) return;
+
+          setRemoteLoadBanner('.shirube ファイルを読み込んでいます...');
+          try {
+            let lastDoc: ShirubeDocument | null = null;
+            for (const handle of handles) {
+              const file = await handle.getFile();
+              const lower = file.name.toLowerCase();
+              const imported =
+                lower.endsWith('.shirube') ||
+                lower.endsWith('.zip') ||
+                file.type.includes('zip')
+                  ? await importDocumentFromZip(file)
+                  : importDocumentFromSingleMarkdown(
+                      await file.text(),
+                      file.name.replace(/\.(md|markdown)$/i, '').trim() ||
+                        '読み込んだ文書'
+                    );
+              await saveDocument(imported);
+              lastDoc = imported;
+            }
+            if (lastDoc) {
+              setLinkedDirHandle(null);
+              setActiveDoc(lastDoc);
+              void refreshDocuments();
+            }
+            setRemoteLoadBanner(null);
+          } catch (err) {
+            setRemoteLoadBanner(
+              err instanceof Error
+                ? `.shirube 読み込みエラー: ${err.message}`
+                : '.shirube ファイルの読み込みに失敗しました。'
+            );
+          }
+        });
       }
     }
   }, [refreshDocuments]);

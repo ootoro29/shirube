@@ -64,6 +64,7 @@
 1. **`.shirube` パッケージ形式（1ファイルでのやり取り用）**
    - `.docx` や `.epub` と同じく、**中身は標準の ZIP コンテナ（`manifest.json` + `_macros.json` + `deck.md` + `nodes/` + `decks/`）** です。
    - メール・チャット・Google Drive 等で 1 ファイルのまま安全に受け渡しでき、導（Shirube）へドラッグ＆ドロップするだけで即座に開けます。拡張子を `.zip` に変えればそのまま解凍できるため、ロックインの心配もありません。
+   - **OS からのダブルクリック起動（PWA File Handling API 対応）**: Chrome / Edge のアドレスバー右端から **導（Shirube）をアプリとしてインストール（PWA）** すると、OS 上で `.shirube` ファイルが自動関連付けされ、エクスプローラー／Finder から `.shirube` をダブルクリックするだけで直接開けるようになります。
 2. **フォルダ構造 ZIP 形式（Git / コーディングエージェント連携用）**
    - 解凍するだけで VS Code、Git、Marp、Claude Code / Cursor などがそのまま読み書きできる標準ディレクトリ構造として出力されます。
 
