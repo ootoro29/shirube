@@ -18,6 +18,12 @@ import {
 } from '@/lib/wikilinks';
 import { formatKey } from '@/lib/editorSettings';
 import { renderMarkdownToHtml } from '@/lib/markdown';
+import {
+  buildPaperReadingNote,
+  extractArxivId,
+  parseBibtexEntries,
+  serializeReferencesToBibtex,
+} from '@/lib/citations';
 
 function makeSampleDoc(): ShirubeDocument {
   return {
@@ -215,4 +221,35 @@ test('renderMarkdownToHtml renders inline math containing | and \\| inside GFM t
   assert.ok(!html.includes('\\frac{1}{</td>'), 'must not truncate fraction with |\\mathcal{A}|');
   assert.ok(html.includes('katex'), 'should render KaTeX spans inside table cells');
   assert.ok(html.includes('優先サンプリング'), 'text after $|\\delta|$ must stay in the same cell');
+});
+
+test('citations parser handles arXiv IDs, BibTeX round-trip, Obsidian Literature Note, and [@citeKey] badges', () => {
+  assert.equal(extractArxivId('1706.03762'), '1706.03762');
+  assert.equal(extractArxivId('https://arxiv.org/abs/1706.03762v7'), '1706.03762');
+  assert.equal(extractArxivId('https://arxiv.org/pdf/2305.10601.pdf'), '2305.10601');
+
+  const bib = `@inproceedings{vaswani2017attention,
+  title = {Attention Is All You Need},
+  author = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki},
+  booktitle = {NeurIPS},
+  year = {2017},
+  eprint = {1706.03762}
+}`;
+  const parsed = parseBibtexEntries(bib);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].citeKey, 'vaswani2017attention');
+  assert.equal(parsed[0].arxivId, '1706.03762');
+  assert.equal(parsed[0].pdfUrl, 'https://arxiv.org/pdf/1706.03762.pdf');
+
+  const note = buildPaperReadingNote(parsed[0]);
+  assert.equal(note.extraFrontmatter.citekey, 'vaswani2017attention');
+  assert.deepEqual(note.extraFrontmatter.tags, ['paper']);
+  assert.ok(note.content.includes('Attention Is All You Need'));
+
+  const outBib = serializeReferencesToBibtex(parsed);
+  assert.ok(outBib.includes('@inproceedings{vaswani2017attention'));
+
+  const citedHtml = renderMarkdownToHtml('Transformer は [@vaswani2017attention] で提案された。', {});
+  assert.ok(citedHtml.includes('class="shirube-citation"'));
+  assert.ok(citedHtml.includes('data-citekey="vaswani2017attention"'));
 });

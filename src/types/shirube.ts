@@ -63,6 +63,23 @@ export interface DeckSection {
   claims: ClaimItem[];
 }
 
+export interface PaperReference {
+  id: string;
+  /** BibTeX / Pandoc / Obsidian Citations 用の引用キー (例: vaswani2017attention) */
+  citeKey: string;
+  title: string;
+  authors: string[];
+  year: string;
+  venue?: string;
+  arxivId?: string;
+  doi?: string;
+  url?: string;
+  pdfUrl?: string;
+  abstract?: string;
+  bibtex: string;
+  addedAt: string;
+}
+
 export interface ShirubeDocument {
   id: string;
   /** スキーマバージョン（将来のデータ移行用） */
@@ -72,6 +89,8 @@ export interface ShirubeDocument {
   pinned?: boolean;
   /** 勉強中に雑に書き留めて後で主張・ノートへ昇格できる仮メモ（スクラッチパッド） */
   scratchpad?: string;
+  /** 文書に紐づく参考文献（BibTeX / arXiv 書誌リスト） */
+  references?: PaperReference[];
   updatedAt: string;
   macros: Record<string, string>;
   /** ルートは必ず Deck */

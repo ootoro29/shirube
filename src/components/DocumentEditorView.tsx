@@ -7,12 +7,14 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  BookMarked,
   BookOpen,
   Bot,
   ChevronDown,
   ChevronRight,
   Cloud,
   Download,
+  ExternalLink,
   Eye,
   FileArchive,
   FileText,
@@ -36,12 +38,14 @@ import {
   StickyNote,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import type {
   ClaimItem,
   DeckItem,
   DeckSection,
   NodeItem,
+  PaperReference,
   ShirubeDocument,
 } from '@/types/shirube';
 import type { CloudAccountState } from '@/lib/cloudAccount';
@@ -82,9 +86,11 @@ import {
   resolveDeckTrail,
   updateDeckById,
 } from '@/lib/tree';
+import { buildPaperReadingNote } from '@/lib/citations';
 import AgentBridgeModal, { type LiveSyncState } from './AgentBridgeModal';
 import AgentChatPopup from './AgentChatPopup';
 import AttachDeckModal from './AttachDeckModal';
+import CitationsModal from './CitationsModal';
 import CodeBlockView from './CodeBlockView';
 import DiagramStudioModal from './DiagramStudioModal';
 import EditorSettingsModal from './EditorSettingsModal';
@@ -975,6 +981,13 @@ export default function DocumentEditorView({
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
+  const [showCitationsModal, setShowCitationsModal] = useState(false);
+  const [highlightCiteKey, setHighlightCiteKey] = useState<string | null>(null);
+  const [referencePdf, setReferencePdf] = useState<{
+    title: string;
+    url: string;
+    isObjectUrl?: boolean;
+  } | null>(null);
   const [undoStack, setUndoStack] = useState<ShirubeDocument[]>([]);
   const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
   const lastUndoAtRef = useRef<number>(0);
@@ -1215,6 +1228,80 @@ export default function DocumentEditorView({
       })),
     [allWikilinkTargets]
   );
+
+  const citationCandidates = useMemo(
+    () =>
+      (document.references ?? []).map((r) => ({
+        citeKey: r.citeKey,
+        title: r.title,
+        subtitle: r.year || r.venue,
+      })),
+    [document.references]
+  );
+
+  const handleOpenCitation = (citeKey: string) => {
+    setHighlightCiteKey(citeKey);
+    setShowCitationsModal(true);
+  };
+
+  const handleUpdateReferences = (nextRefs: PaperReference[]) => {
+    onChangeDocument((prev) => ({
+      ...prev,
+      references: nextRefs,
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleCreatePaperReadingNote = (ref: PaperReference) => {
+    const built = buildPaperReadingNote(ref);
+    const targetSec = currentDeck.sections[0];
+    const targetClaim = targetSec?.claims[0];
+    if (!targetSec || !targetClaim) return;
+
+    const newNode: NodeItem = {
+      kind: 'node',
+      id: makeId('node'),
+      title: built.title,
+      status: 'draft',
+      content: built.content,
+      extraFrontmatter: built.extraFrontmatter,
+    };
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === targetSec.id
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === targetClaim.id
+                  ? { ...c, children: [...c.children, newNode] }
+                  : c
+              ),
+            }
+          : s
+      ),
+    }));
+    setSelectedNodeId(newNode.id);
+    notify(`精読ノート「${newNode.title}」を作成しました`);
+  };
+
+  const handleOpenPdfSideBySide = (
+    title: string,
+    url: string,
+    isObjectUrl = false
+  ) => {
+    if (referencePdf?.isObjectUrl && referencePdf.url !== url) {
+      URL.revokeObjectURL(referencePdf.url);
+    }
+    setReferencePdf({ title, url, isObjectUrl });
+  };
+
+  const handleCloseReferencePdf = () => {
+    if (referencePdf?.isObjectUrl) {
+      URL.revokeObjectURL(referencePdf.url);
+    }
+    setReferencePdf(null);
+  };
 
   const activeNodeBacklinks = useMemo(() => {
     if (!activeNodeContext) return [];
@@ -2328,6 +2415,25 @@ export default function DocumentEditorView({
                     type="button"
                     onClick={() => {
                       setShowMoreMenu(false);
+                      setHighlightCiteKey(null);
+                      setShowCitationsModal(true);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <BookMarked className="h-3.5 w-3.5 text-[#5C5850]" />
+                      文献・論文ライブラリ
+                    </span>
+                    {(document.references?.length ?? 0) > 0 && (
+                      <span className="font-mono text-[10px] text-[#2B4C7E]">
+                        {document.references?.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
                       setShowMacroModal(true);
                     }}
                     className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
@@ -2530,8 +2636,48 @@ export default function DocumentEditorView({
         </nav>
       )}
 
-      {/* Main Body: Responsive Split (Side-by-side on wide, Top/Bottom on half-screen) */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      {/* Main Body: Optional Side-by-Side Reference PDF Viewer + Responsive Workspace */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        {referencePdf && (
+          <aside
+            aria-label="参照PDFリーダー"
+            className="flex h-[44%] w-full shrink-0 flex-col border-b border-[#CFC9BC] bg-[#2B2926] lg:h-full lg:w-[44%] lg:border-b-0 lg:border-r"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#3F3C37] bg-[#1F1E1C] px-3 py-1.5 text-[11px] text-[#E8E4DC]">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-[#9EC1F0]" />
+                <span className="truncate font-medium">{referencePdf.title}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {!referencePdf.isObjectUrl && (
+                  <a
+                    href={referencePdf.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="別タブで PDF を開く"
+                    className="inline-flex items-center gap-0.5 text-[10.5px] text-[#C8C3B9] hover:text-white"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    別タブ
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCloseReferencePdf}
+                  title="参照 PDF を閉じる"
+                  className="p-0.5 text-[#C8C3B9] hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={referencePdf.url}
+              title={`参照PDF: ${referencePdf.title}`}
+              className="min-h-0 flex-1 border-0 bg-white"
+            />
+          </aside>
+        )}
 
         {/* VIEW A: Scratchpad Split Editor */}
         {focusMode === 'scratchpad' ? (
@@ -2598,6 +2744,7 @@ export default function DocumentEditorView({
                   macros={document.macros}
                   settings={editorSettings}
                   wikilinkCandidates={wikilinkCandidates}
+                  citationCandidates={citationCandidates}
                   placeholder="ここに勉強中のメモ・数式（$...$ / $$...$$）・疑問点・[[ノートリンク]]・Mermaid図などを自由に書き留められます..."
                   className="min-h-0 flex-1 resize-none border-0 bg-transparent text-sm leading-relaxed focus:outline-none"
                 />
@@ -2612,6 +2759,7 @@ export default function DocumentEditorView({
                     markdown={document.scratchpad}
                     macros={document.macros}
                     onWikilinkClick={handleWikilinkClick}
+                    onCitationClick={handleOpenCitation}
                   />
                 ) : (
                   <p className="text-xs text-[#8F8A80]">
@@ -2748,8 +2896,10 @@ export default function DocumentEditorView({
                     deckNotes={deckNoteLinks}
                     onSelectNode={(id) => setSelectedNodeId(id)}
                     wikilinkCandidates={wikilinkCandidates}
+                  citationCandidates={citationCandidates}
                     backlinks={activeNodeBacklinks}
                     onWikilinkClick={handleWikilinkClick}
+                    onCitationClick={handleOpenCitation}
                     onSelectBacklink={jumpToWikilinkTarget}
                     macros={document.macros}
                     editorSettings={editorSettings}
@@ -2880,6 +3030,28 @@ export default function DocumentEditorView({
                 >
                   <Eye className="h-3 w-3" />
                   <span>ノート一覧を表示</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHighlightCiteKey(null);
+                    setShowCitationsModal(true);
+                  }}
+                  title="arXiv / BibTeX の書誌管理・精読ノート作成・参照PDFリーダー"
+                  className={`inline-flex items-center gap-1.5 border px-2 py-0.5 transition cursor-pointer ${
+                    (document.references?.length ?? 0) > 0 || referencePdf
+                      ? 'border-[#2C5E47]/40 bg-[#2C5E47]/8 font-medium text-[#2C5E47]'
+                      : 'border-[#E6E2D8] bg-white hover:border-[#CFC9BC] hover:text-[#1B1A18]'
+                  }`}
+                >
+                  <BookMarked className="h-3 w-3" />
+                  <span>
+                    文献・PDF
+                    {(document.references?.length ?? 0) > 0
+                      ? ` (${document.references?.length})`
+                      : ''}
+                  </span>
                 </button>
               </div>
             </header>
@@ -3108,8 +3280,10 @@ export default function DocumentEditorView({
                 deckNotes={deckNoteLinks}
                 onSelectNode={(id) => setSelectedNodeId(id)}
                 wikilinkCandidates={wikilinkCandidates}
+                citationCandidates={citationCandidates}
                 backlinks={activeNodeBacklinks}
                 onWikilinkClick={handleWikilinkClick}
+                onCitationClick={handleOpenCitation}
                 onSelectBacklink={jumpToWikilinkTarget}
                 macros={document.macros}
                 editorSettings={editorSettings}
@@ -3206,6 +3380,20 @@ export default function DocumentEditorView({
           document={document}
           onSelectHit={handleSelectSearchHit}
           onClose={() => setShowQuickSearch(false)}
+        />
+      )}
+
+      {showCitationsModal && (
+        <CitationsModal
+          references={document.references ?? []}
+          highlightCiteKey={highlightCiteKey}
+          onUpdateReferences={handleUpdateReferences}
+          onCreateReadingNote={handleCreatePaperReadingNote}
+          onOpenPdfSideBySide={handleOpenPdfSideBySide}
+          onClose={() => {
+            setShowCitationsModal(false);
+            setHighlightCiteKey(null);
+          }}
         />
       )}
 
