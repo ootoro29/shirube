@@ -136,7 +136,17 @@ title: ノートタイトル
 
 ---
 
-## 5. エージェントによる自動セットアップ＆ブリッジ連携の判断材料
+## 5. Obsidian 連携（\`[[Wikilink]]\`・YAML Frontmatter・MOC）
+
+導（Shirube）のフォルダは Obsidian の Vault 内へそのまま配置して併用できます。以下のルールを守ることで、Shirube の木構造と Obsidian のグラフ構造を両立できます。
+
+- **\`[[Wikilink]]\` による横断リンク**: ノート（\`nodes/*.node.md\`）内では \`[[ノートタイトル]]\` や \`[[ノートタイトル|表示名]]\` を使って、同じ文書内の別ノートや Obsidian Vault 内の外部ノートへ自由にリンクを張れます。Shirube のプレビューではクリックで直接ジャンプでき、リンク先ノートには自動で「参照元（バックリンク）」が表示されます。
+- **YAML Frontmatter の保持**: 既存の \`deck.md\` や \`nodes/*.node.md\` に \`tags\`・\`aliases\`・\`cssclasses\` などの Obsidian 用プロパティがある場合は、編集時に消さずにそのまま保持してください。必要に応じて \`tags\` や \`aliases\` を追記しても構いません。
+- **\`00_INDEX.md\`（MOC）**: Obsidian 書き出し時に生成される \`00_INDEX.md\` は Obsidian グラフビュー用の目次ファイルです。Shirube 本体の構造は \`deck.md\` が正（Single Source of Truth）なので、構成変更は必ず \`deck.md\` と \`nodes/*.node.md\` に対して行ってください。
+
+---
+
+## 6. エージェントによる自動セットアップ＆ブリッジ連携の判断材料
 
 ユーザーから「Shirube の連携設定をして」「Web 版と繋ぎたい」等の依頼を受けた場合、エージェントは以下の情報をもとに環境を自動診断・セットアップできます。
 
@@ -150,7 +160,7 @@ title: ノートタイトル
 
 ---
 
-## 6. 編集後の自動検証（Shirube CLI が利用可能な場合）
+## 7. 編集後の自動検証（Shirube CLI が利用可能な場合）
 
 Shirube リポジトリの CLI（\`shirube.sh\` / \`node scripts/shirube.mjs\`）が使える環境では、編集後に以下で構造チェックや \`.shirube\` パッケージ化を自動実行できます。
 
@@ -168,7 +178,7 @@ Shirube リポジトリの CLI（\`shirube.sh\` / \`node scripts/shirube.mjs\`�
 
 ---
 
-## 7. エージェントの行動指針
+## 8. エージェントの行動指針
 
 - ユーザーから「ノートを補完して」「セクションを追加して」「証明を検証して」「整理して」等の依頼を受けたら、**このフォルダのファイルを直接読み書きして完結**させてください。
 - 既存の Frontmatter（\`type\`, \`title\`, \`shirube_schema\`）や他セクションの内容を意図せず消さないよう注意してください。

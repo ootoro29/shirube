@@ -16,6 +16,8 @@ export interface AgentChatConfig {
   bridgeAgent: BridgeAgentId;
   bridgeModel: string;
   customCommand: string;
+  /** ローカルブリッジ経由でエージェントが読み取り参照できる Obsidian Vault の絶対パス（任意） */
+  obsidianVaultPath: string;
   apiPreset: ApiProviderPreset;
   apiBaseUrl: string;
   apiKey: string;
@@ -148,6 +150,7 @@ export const DEFAULT_AGENT_CHAT_CONFIG: AgentChatConfig = {
   bridgeAgent: 'agy',
   bridgeModel: '',
   customCommand: '',
+  obsidianVaultPath: '',
   apiPreset: 'gemini',
   apiBaseUrl: API_PROVIDER_PRESETS.gemini.baseUrl,
   apiKey: '',
@@ -409,6 +412,7 @@ async function sendViaLocalBridge(params: {
     agent: config.bridgeAgent,
     model: config.bridgeModel,
     customCommand: config.customCommand,
+    obsidianVaultPath: config.obsidianVaultPath.trim(),
     docId: document.id,
     message,
     focusContext,
