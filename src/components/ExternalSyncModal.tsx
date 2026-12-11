@@ -1,11 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  BookMarked,
   Check,
   Cloud,
   Copy,
+  Download,
   ExternalLink,
+  FileUp,
+  FolderOpen,
   FolderSync,
   GitBranch,
   HardDrive,
@@ -34,8 +38,17 @@ import {
   saveDocumentToGoogleDrive,
   type GoogleDriveFileEntry,
 } from '@/lib/googleDrive';
+import {
+  buildObsidianOpenUri,
+  exportDocumentToObsidianZip,
+  importObsidianDirectoryHandle,
+  importObsidianFiles,
+  loadSavedObsidianVaultName,
+  saveObsidianVaultName,
+  writeDocumentToObsidianVaultFolder,
+} from '@/lib/obsidian';
 
-type SyncTab = 'local-fs' | 'github' | 'gdrive';
+type SyncTab = 'local-fs' | 'obsidian' | 'github' | 'gdrive';
 
 interface ExternalSyncModalProps {
   config: ShirubeFeatureConfig;
@@ -61,6 +74,14 @@ export default function ExternalSyncModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // Obsidian state
+  const [obsidianVaultName, setObsidianVaultName] = useState(() =>
+    loadSavedObsidianVaultName()
+  );
+  const [obsidianFilePath, setObsidianFilePath] = useState('00_INDEX.md');
+  const obsidianMdInputRef = useRef<HTMLInputElement | null>(null);
+  const obsidianDirInputRef = useRef<HTMLInputElement | null>(null);
 
   // GitHub state
   const [repoInput, setRepoInput] = useState('');
@@ -153,6 +174,101 @@ export default function ExternalSyncModal({
           err instanceof Error ? err.message : 'フォルダへの保存に失敗しました。'
         );
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // --- 1b. Obsidian Vault Sync / Import / Export ---
+  const handleWriteToObsidianVault = async (pickNew = false) => {
+    if (!activeDocument) return;
+    setError(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const handle =
+        !pickNew && linkedDirHandle
+          ? linkedDirHandle
+          : await pickLocalDirectoryHandle('readwrite');
+      const { fileCount } = await writeDocumentToObsidianVaultFolder(
+        handle,
+        activeDocument
+      );
+      onSetLinkedDirHandle(handle);
+      setStatusMsg(
+        `Obsidian Vault フォルダ「${handle.name}」へ ${fileCount} ファイル（00_INDEX.md 含む）を書き出しました。`
+      );
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Obsidian Vault フォルダへの書き出しに失敗しました。'
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportObsidianFolder = async () => {
+    setError(null);
+    setStatusMsg(null);
+    if (!fsSupported) {
+      obsidianDirInputRef.current?.click();
+      return;
+    }
+    setBusy(true);
+    try {
+      const handle = await pickLocalDirectoryHandle('readwrite');
+      const doc = await importObsidianDirectoryHandle(handle);
+      await onOpenImportedDocument(doc, handle);
+      onClose();
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Obsidian フォルダの取り込みに失敗しました。'
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportObsidianFileList = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const doc = await importObsidianFiles(files);
+      await onOpenImportedDocument(doc, null);
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Obsidian ノート (.md) の取り込みに失敗しました。'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportObsidianZip = async () => {
+    if (!activeDocument) return;
+    setError(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      await exportDocumentToObsidianZip(activeDocument);
+      setStatusMsg('Obsidian 用 ZIP（00_INDEX.md + [[Wikilink]] MOC 付き）を出力しました。');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Obsidian 用 ZIP の出力に失敗しました。'
+      );
     } finally {
       setBusy(false);
     }
@@ -275,7 +391,7 @@ export default function ExternalSyncModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#E6E2D8] bg-white px-5 py-3.5">
           <h2 className="font-editorial text-sm font-semibold text-[#1B1A18]">
-            外部サービス連携（保存・同期・共有）
+            フォルダ同期・外部連携
           </h2>
           <button
             type="button"
@@ -287,11 +403,12 @@ export default function ExternalSyncModal({
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#E6E2D8] bg-white px-5 text-xs">
+        <div className="flex overflow-x-auto border-b border-[#E6E2D8] bg-white px-5 text-xs">
           {(
             [
-              ['local-fs', 'ローカルフォルダ同期', FolderSync],
-              ['github', 'GitHub 共有・読込', GitBranch],
+              ['local-fs', 'ローカル同期', FolderSync],
+              ['obsidian', 'Obsidian', BookMarked],
+              ['github', 'GitHub', GitBranch],
               ['gdrive', 'Google Drive', Cloud],
             ] as const
           ).map(([key, label, Icon]) => (
@@ -403,7 +520,165 @@ export default function ExternalSyncModal({
             </div>
           )}
 
-          {/* TAB 2: GitHub Public Repo Direct Load & Zero-Backend Share URL */}
+          {/* TAB 2: Obsidian Vault Integration */}
+          {tab === 'obsidian' && (
+            <div className="space-y-4">
+              <p className="leading-relaxed text-[#5C5850]">
+                Obsidian の Vault フォルダとそのまま併用できます。<code>tags</code> や{' '}
+                <code>aliases</code> などの YAML Frontmatter と{' '}
+                <code>[[Wikilink]]</code> を壊さずに保持し、グラフビュー用の目次{' '}
+                <code>00_INDEX.md</code> も自動生成します。
+              </p>
+
+              {/* Hidden file inputs for cross-browser Obsidian import */}
+              <input
+                ref={obsidianMdInputRef}
+                type="file"
+                accept=".md,text/markdown"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  void handleImportObsidianFileList(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={obsidianDirInputRef}
+                type="file"
+                multiple
+                webkitdirectory=""
+                className="hidden"
+                onChange={(e) => {
+                  void handleImportObsidianFileList(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
+              {/* Export / Sync to Obsidian Vault */}
+              <div className="space-y-2.5 border border-[#E6E2D8] bg-white p-4">
+                <div className="font-medium text-[#1B1A18]">
+                  Obsidian Vault へ書き出す・同期する
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {fsSupported && activeDocument && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleWriteToObsidianVault(false)}
+                      className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-3.5 py-2 text-xs text-[#FAF9F6] transition hover:bg-[#33312D] disabled:opacity-50 cursor-pointer"
+                    >
+                      <FolderSync className="h-3.5 w-3.5" />
+                      {linkedDirHandle
+                        ? `「${linkedDirHandle.name}」へ Obsidian 形式で同期`
+                        : 'Vault 内フォルダを選んで直接書き出し'}
+                    </button>
+                  )}
+                  {fsSupported && activeDocument && linkedDirHandle && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleWriteToObsidianVault(true)}
+                      className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-2 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] disabled:opacity-50 cursor-pointer"
+                    >
+                      別の Vault フォルダを選ぶ
+                    </button>
+                  )}
+                  {activeDocument && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleExportObsidianZip()}
+                      className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-2 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                      Obsidian 用 ZIP（MOC 付き）
+                    </button>
+                  )}
+                </div>
+                {!activeDocument && (
+                  <p className="text-[11px] text-[#8F8A80]">
+                    文書を開くと、Vault フォルダへの直接書き出しや ZIP 出力が使えます。
+                  </p>
+                )}
+              </div>
+
+              {/* Import from Obsidian */}
+              <div className="space-y-2.5 border border-[#E6E2D8] bg-white p-4">
+                <div className="font-medium text-[#1B1A18]">
+                  Obsidian から取り込む（通常の .md ノートにも対応）
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                  すでに Shirube で作ったフォルダ（<code>deck.md</code> あり）はそのまま開き、通常の
+                  Obsidian フォルダや複数 <code>.md</code> ファイルは自動で「構成＋ノート」へ変換して取り込みます。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleImportObsidianFolder()}
+                    className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3.5 py-2 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-50 cursor-pointer"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                    Obsidian フォルダを取り込む
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => obsidianMdInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3.5 py-2 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-50 cursor-pointer"
+                  >
+                    <FileUp className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                    .md ファイルを選択（複数可）
+                  </button>
+                </div>
+              </div>
+
+              {/* Launch in Obsidian app via URI */}
+              <div className="space-y-2.5 border border-[#E6E2D8] bg-white p-4">
+                <div className="font-medium text-[#1B1A18]">
+                  Obsidian アプリで開く（<code>obsidian://open</code>）
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#6E6A63]">
+                      Vault 名
+                    </label>
+                    <input
+                      type="text"
+                      value={obsidianVaultName}
+                      onChange={(e) => {
+                        setObsidianVaultName(e.target.value);
+                        saveObsidianVaultName(e.target.value);
+                      }}
+                      placeholder="例: StudyVault"
+                      className="w-full border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1.5 text-xs focus:border-[#1B1A18] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#6E6A63]">
+                      開くファイルパス（任意）
+                    </label>
+                    <input
+                      type="text"
+                      value={obsidianFilePath}
+                      onChange={(e) => setObsidianFilePath(e.target.value)}
+                      placeholder="例: Shirube/強化学習/00_INDEX.md"
+                      className="w-full border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1.5 font-mono text-xs focus:border-[#1B1A18] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <a
+                  href={buildObsidianOpenUri(obsidianVaultName, obsidianFilePath)}
+                  className="inline-flex items-center gap-1.5 border border-[#2B4C7E] bg-[#2B4C7E] px-3.5 py-1.5 text-xs text-white transition hover:bg-[#223D66]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Obsidian で開く
+                </a>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: GitHub Public Repo Direct Load & Zero-Backend Share URL */}
           {tab === 'github' && (
             <div className="space-y-4">
               <p className="leading-relaxed text-[#5C5850]">

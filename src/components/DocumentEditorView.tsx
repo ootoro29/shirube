@@ -60,6 +60,7 @@ import {
   exportDocumentToFolderZip,
   exportDocumentToShirubePackage,
 } from '@/lib/documentCodec';
+import { exportDocumentToObsidianZip } from '@/lib/obsidian';
 import { renderFormulaToHtml, renderInlineMathText } from '@/lib/markdown';
 import {
   cloneDeckWithFreshIds,
@@ -2177,6 +2178,26 @@ export default function DocumentEditorView({
                       </div>
                       <div className="text-[11px] text-[#6E6A63]">
                         解凍して Git / エージェントで直接編集
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      void exportDocumentToObsidianZip(document).then(() => {
+                        notify('Obsidian 用 ZIP（00_INDEX.md MOC 付き）を出力しました');
+                      });
+                    }}
+                    className="mt-0.5 flex w-full items-start gap-2.5 border-t border-[#F0EDE6] px-2.5 py-2 text-left transition hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#2B4C7E]" />
+                    <div>
+                      <div className="text-xs font-semibold text-[#1B1A18]">
+                        Obsidian 用フォルダ ZIP 出力
+                      </div>
+                      <div className="text-[11px] text-[#6E6A63]">
+                        [[Wikilink]] 目次 00_INDEX.md 付きで Vault へそのまま配置
                       </div>
                     </div>
                   </button>
