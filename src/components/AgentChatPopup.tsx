@@ -24,6 +24,7 @@ import {
   API_PROVIDER_PRESETS,
   checkBridgeHealth,
   DEFAULT_AGENT_CHAT_CONFIG,
+  fetchAvailableApiModels,
   loadAgentChatConfig,
   saveAgentChatConfig,
   sendAgentChatTurn,
@@ -61,6 +62,9 @@ export default function AgentChatPopup({
   const [config, setConfig] = useState<AgentChatConfig>(DEFAULT_AGENT_CHAT_CONFIG);
   const [bridgeHealth, setBridgeHealth] = useState<BridgeHealthResponse | null>(null);
   const [checkingBridge, setCheckingBridge] = useState(false);
+  const [fetchedApiModels, setFetchedApiModels] = useState<string[]>([]);
+  const [loadingApiModels, setLoadingApiModels] = useState(false);
+  const [apiModelsError, setApiModelsError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -118,12 +122,45 @@ export default function AgentChatPopup({
 
   const handleSelectApiPreset = (preset: ApiProviderPreset) => {
     const info = API_PROVIDER_PRESETS[preset];
+    setFetchedApiModels([]);
+    setApiModelsError(null);
     updateConfig({
       apiPreset: preset,
       apiBaseUrl: info.baseUrl || config.apiBaseUrl,
       apiModel: info.defaultModel || config.apiModel,
     });
   };
+
+  const handleFetchApiModels = async () => {
+    setLoadingApiModels(true);
+    setApiModelsError(null);
+    try {
+      const models = await fetchAvailableApiModels(config.apiBaseUrl, config.apiKey);
+      setFetchedApiModels(models);
+      if (models.length > 0 && !models.includes(config.apiModel)) {
+        updateConfig({ apiModel: models[0] });
+      }
+    } catch (err) {
+      setApiModelsError(
+        err instanceof Error ? err.message : 'モデル一覧の取得に失敗しました。'
+      );
+    } finally {
+      setLoadingApiModels(false);
+    }
+  };
+
+  const currentBridgeAgentInfo = bridgeHealth?.agents.find(
+    (a) => a.id === config.bridgeAgent
+  );
+  const bridgeModelOptions = currentBridgeAgentInfo?.models ?? [];
+
+  const apiModelOptions = Array.from(
+    new Set([
+      ...fetchedApiModels,
+      ...API_PROVIDER_PRESETS[config.apiPreset].suggestedModels,
+      ...(config.apiModel.trim() ? [config.apiModel.trim()] : []),
+    ])
+  );
 
   const isBridgeReady =
     config.mode === 'bridge' &&
@@ -452,7 +489,7 @@ export default function AgentChatPopup({
                     </button>
                   </div>
 
-                  {config.bridgeAgent === 'custom' && (
+                  {config.bridgeAgent === 'custom' ? (
                     <input
                       type="text"
                       value={config.customCommand}
@@ -462,6 +499,38 @@ export default function AgentChatPopup({
                       placeholder='例: aider --message "$SHIRUBE_PROMPT"'
                       className="w-full border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
                     />
+                  ) : (
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <span className="shrink-0 text-[10px] text-[#6E6A63]">
+                        モデル:
+                      </span>
+                      <select
+                        value={
+                          bridgeModelOptions.includes(config.bridgeModel)
+                            ? config.bridgeModel
+                            : config.bridgeModel
+                              ? '__custom__'
+                              : ''
+                        }
+                        onChange={(e) => {
+                          if (e.target.value !== '__custom__') {
+                            updateConfig({ bridgeModel: e.target.value });
+                          }
+                        }}
+                        className="min-w-0 flex-1 border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
+                      >
+                        <option value="">(CLI デフォルト)</option>
+                        {bridgeModelOptions.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                        {config.bridgeModel &&
+                          !bridgeModelOptions.includes(config.bridgeModel) && (
+                            <option value="__custom__">{config.bridgeModel}</option>
+                          )}
+                      </select>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -503,11 +572,45 @@ export default function AgentChatPopup({
                 placeholder="Base URL (例: https://api.openai.com/v1)"
                 className="w-full border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
               />
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={apiModelOptions.includes(config.apiModel) ? config.apiModel : ''}
+                  onChange={(e) => {
+                    if (e.target.value) updateConfig({ apiModel: e.target.value });
+                  }}
+                  aria-label="利用するモデルを選択"
+                  className="min-w-0 flex-1 border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
+                >
+                  {apiModelOptions.length === 0 && (
+                    <option value="">モデルを選択または下に直接入力</option>
+                  )}
+                  {apiModelOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={loadingApiModels || !config.apiBaseUrl.trim()}
+                  onClick={() => void handleFetchApiModels()}
+                  title="プロバイダから利用可能なモデル一覧を取得"
+                  className="inline-flex shrink-0 items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-1 text-[10.5px] text-[#1B1A18] hover:border-[#1B1A18] disabled:opacity-45 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${loadingApiModels ? 'animate-spin' : ''}`}
+                  />
+                  一覧取得
+                </button>
+              </div>
+              {apiModelsError && (
+                <div className="text-[10px] text-[#9B2C2C]">{apiModelsError}</div>
+              )}
               <input
                 type="text"
                 value={config.apiModel}
                 onChange={(e) => updateConfig({ apiModel: e.target.value })}
-                placeholder="モデル名 (例: gemini-2.5-flash / gpt-4o-mini)"
+                placeholder="モデル ID を直接入力も可 (例: gemini-2.5-flash)"
                 className="w-full border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 font-mono text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
               />
               <input
@@ -654,8 +757,50 @@ export default function AgentChatPopup({
         <div ref={scrollEndRef} />
       </div>
 
-      {/* Input Composer */}
+      {/* Input Composer with VS Code-style Inline Model Picker */}
       <div className="shrink-0 border-t border-[#E6E2D8] bg-white p-2.5">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] text-[#6E6A63]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0">モデル:</span>
+            {config.mode === 'bridge' ? (
+              <select
+                value={
+                  bridgeModelOptions.includes(config.bridgeModel)
+                    ? config.bridgeModel
+                    : ''
+                }
+                onChange={(e) => updateConfig({ bridgeModel: e.target.value })}
+                aria-label="CLIモデル切替"
+                className="max-w-[190px] truncate border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 font-mono text-[10px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
+              >
+                <option value="">{activeAgentBadge}（既定）</option>
+                {bridgeModelOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select
+                value={apiModelOptions.includes(config.apiModel) ? config.apiModel : ''}
+                onChange={(e) => {
+                  if (e.target.value) updateConfig({ apiModel: e.target.value });
+                }}
+                aria-label="APIモデル切替"
+                className="max-w-[210px] truncate border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 font-mono text-[10px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none"
+              >
+                {apiModelOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <span className="shrink-0 text-[9.5px] text-[#9E9990]">
+            Enter 送信
+          </span>
+        </div>
         <div className="flex items-end gap-2">
           <textarea
             value={input}

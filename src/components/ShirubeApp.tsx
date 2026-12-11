@@ -28,15 +28,22 @@ import {
 } from '@/lib/features';
 import {
   computeDirectoryFingerprint,
+  queryDirectoryPermission,
   readDocumentFromDirectoryHandle,
+  requestDirectoryPermission,
   writeDocumentToDirectoryHandle,
   type FsDirectoryHandleLike,
 } from '@/lib/fsSync';
 import { loadDocumentFromGitHub, parseGitHubInput } from '@/lib/githubLoader';
 import {
+  deleteDirectoryBinding,
   deleteDocument,
+  getDirectoryBinding,
+  listDirectoryBindings,
   listDocuments,
+  saveDirectoryBinding,
   saveDocument,
+  type DirectoryBindingRecord,
 } from '@/lib/storage';
 import { generateWorkspaceId } from '@/lib/slug';
 import { cloneDeckWithFreshIds } from '@/lib/tree';
@@ -83,9 +90,12 @@ export default function ShirubeApp() {
   const [activeDoc, setActiveDoc] = useState<ShirubeDocument | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
 
-  // Linked local folder handle (File System Access API) for bidirectional live sync
+  // Linked local folder handle (File System Access API) for auto-save & bidirectional live sync
   const [linkedDirHandle, setLinkedDirHandle] =
     useState<FsDirectoryHandleLike | null>(null);
+  const [dirBindings, setDirBindings] = useState<
+    Record<string, DirectoryBindingRecord>
+  >({});
   const [liveSync, setLiveSync] = useState<LiveSyncState>({
     enabled: false,
     lastSyncAt: null,
@@ -116,8 +126,12 @@ export default function ShirubeApp() {
 
   const refreshDocuments = useCallback(async () => {
     try {
-      const list = await listDocuments();
+      const [list, bindings] = await Promise.all([
+        listDocuments(),
+        listDirectoryBindings().catch(() => ({} as Record<string, DirectoryBindingRecord>)),
+      ]);
       setDocuments(list);
+      setDirBindings(bindings);
     } finally {
       setLoading(false);
     }
@@ -317,6 +331,43 @@ export default function ShirubeApp() {
     };
   }, [linkedDirHandle, liveSync.enabled, activeDoc?.id, pullFromLinkedDir]);
 
+  // Auto-restore remembered directory binding when opening a document (if permission is already granted)
+  useEffect(() => {
+    const docId = activeDoc?.id;
+    if (!docId || linkedDirRef.current) return;
+
+    let cancelled = false;
+    void getDirectoryBinding(docId)
+      .then(async (binding) => {
+        if (cancelled || !binding) return;
+        const perm = await queryDirectoryPermission(binding.handle, 'readwrite');
+        if (cancelled) return;
+        if (perm === 'granted') {
+          setLinkedDirHandle(binding.handle);
+          try {
+            lastFingerprintRef.current = await computeDirectoryFingerprint(
+              binding.handle
+            );
+          } catch {
+            lastFingerprintRef.current = null;
+          }
+          setLiveSync({
+            enabled: binding.liveSyncEnabled,
+            lastSyncAt: new Date().toISOString(),
+            lastDirection: null,
+            error: null,
+          });
+        }
+      })
+      .catch(() => {
+        // ignore IndexedDB / permission errors
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDoc?.id]);
+
   const schedulePersist = useCallback(
     (doc: ShirubeDocument) => {
       setSaveState('saving');
@@ -326,8 +377,9 @@ export default function ShirubeApp() {
       saveTimerRef.current = setTimeout(() => {
         void saveDocument(doc).then(async () => {
           setSaveState('saved');
+          // Whenever a directory is linked to this document, treat it as the normal auto-save target
           const dir = linkedDirRef.current;
-          if (dir && liveSyncEnabledRef.current) {
+          if (dir) {
             await pushDocToLinkedDir(doc, dir);
           }
         });
@@ -341,23 +393,42 @@ export default function ShirubeApp() {
       dir: FsDirectoryHandleLike,
       options?: { enableLiveSync?: boolean; loadedDoc?: ShirubeDocument }
     ) => {
+      const enableLive = options?.enableLiveSync ?? true;
       setLinkedDirHandle(dir);
+      let targetDocId = activeDocRef.current?.id ?? null;
+
       if (options?.loadedDoc) {
         const currentId = activeDocRef.current?.id;
         const merged: ShirubeDocument = currentId
           ? { ...options.loadedDoc, id: currentId, isDemo: false }
           : options.loadedDoc;
+        targetDocId = merged.id;
         await saveDocument(merged);
         setActiveDoc(merged);
-        void refreshDocuments();
       }
+
+      if (targetDocId) {
+        const record: DirectoryBindingRecord = {
+          docId: targetDocId,
+          dirName: dir.name,
+          handle: dir,
+          liveSyncEnabled: enableLive,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveDirectoryBinding(record).catch(() => {
+          // ignore if handle cannot be cloned in this browser
+        });
+        setDirBindings((prev) => ({ ...prev, [targetDocId!]: record }));
+      }
+
+      void refreshDocuments();
       try {
         lastFingerprintRef.current = await computeDirectoryFingerprint(dir);
       } catch {
         lastFingerprintRef.current = null;
       }
       setLiveSync({
-        enabled: options?.enableLiveSync ?? true,
+        enabled: enableLive,
         lastSyncAt: new Date().toISOString(),
         lastDirection: options?.loadedDoc ? 'pull' : 'push',
         error: null,
@@ -377,8 +448,65 @@ export default function ShirubeApp() {
     });
   }, []);
 
+  const handleReconnectRememberedDir = useCallback(async () => {
+    const docId = activeDocRef.current?.id;
+    if (!docId) return false;
+    const binding = dirBindings[docId] ?? (await getDirectoryBinding(docId));
+    if (!binding) return false;
+
+    const granted = await requestDirectoryPermission(binding.handle, 'readwrite');
+    if (!granted) {
+      setLiveSync((prev) => ({
+        ...prev,
+        error: `フォルダ「${binding.dirName}」へのアクセス権限が許可されませんでした。`,
+      }));
+      return false;
+    }
+
+    setLinkedDirHandle(binding.handle);
+    try {
+      lastFingerprintRef.current = await computeDirectoryFingerprint(binding.handle);
+    } catch {
+      lastFingerprintRef.current = null;
+    }
+    setLiveSync({
+      enabled: binding.liveSyncEnabled,
+      lastSyncAt: new Date().toISOString(),
+      lastDirection: null,
+      error: null,
+    });
+    return true;
+  }, [dirBindings]);
+
+  const handleForgetRememberedDir = useCallback(async () => {
+    const docId = activeDocRef.current?.id;
+    handleUnlinkDirectory();
+    if (!docId) return;
+    await deleteDirectoryBinding(docId).catch(() => {
+      // ignore
+    });
+    setDirBindings((prev) => {
+      const next = { ...prev };
+      delete next[docId];
+      return next;
+    });
+  }, [handleUnlinkDirectory]);
+
   const handleToggleLiveSync = useCallback((enabled: boolean) => {
     setLiveSync((prev) => ({ ...prev, enabled, error: null }));
+    const docId = activeDocRef.current?.id;
+    const dir = linkedDirRef.current;
+    if (docId && dir) {
+      const record: DirectoryBindingRecord = {
+        docId,
+        dirName: dir.name,
+        handle: dir,
+        liveSyncEnabled: enabled,
+        updatedAt: new Date().toISOString(),
+      };
+      void saveDirectoryBinding(record).catch(() => {});
+      setDirBindings((prev) => ({ ...prev, [docId]: record }));
+    }
   }, []);
 
   const handlePushNow = useCallback(async () => {
@@ -438,6 +566,36 @@ export default function ShirubeApp() {
     await saveDocument(imported);
     setLinkedDirHandle(dirHandle);
     setActiveDoc(imported);
+    if (dirHandle) {
+      const record: DirectoryBindingRecord = {
+        docId: imported.id,
+        dirName: dirHandle.name,
+        handle: dirHandle,
+        liveSyncEnabled: true,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveDirectoryBinding(record).catch(() => {});
+      setDirBindings((prev) => ({ ...prev, [imported.id]: record }));
+      try {
+        lastFingerprintRef.current = await computeDirectoryFingerprint(dirHandle);
+      } catch {
+        lastFingerprintRef.current = null;
+      }
+      setLiveSync({
+        enabled: true,
+        lastSyncAt: new Date().toISOString(),
+        lastDirection: 'pull',
+        error: null,
+      });
+    } else {
+      lastFingerprintRef.current = null;
+      setLiveSync({
+        enabled: false,
+        lastSyncAt: null,
+        lastDirection: null,
+        error: null,
+      });
+    }
     void refreshDocuments();
   };
 
@@ -523,9 +681,12 @@ export default function ShirubeApp() {
           featureConfig={featureConfig}
           account={account}
           linkedDirHandle={linkedDirHandle}
+          rememberedDirName={dirBindings[activeDoc.id]?.dirName ?? null}
           liveSync={liveSync}
           onLinkDirectory={handleLinkDirectory}
           onUnlinkDirectory={handleUnlinkDirectory}
+          onReconnectRememberedDir={handleReconnectRememberedDir}
+          onForgetRememberedDir={handleForgetRememberedDir}
           onToggleLiveSync={handleToggleLiveSync}
           onPushNow={handlePushNow}
           onPullNow={handlePullNow}
@@ -542,6 +703,9 @@ export default function ShirubeApp() {
       ) : (
         <LauncherView
           documents={documents}
+          dirBindingNames={Object.fromEntries(
+            Object.entries(dirBindings).map(([id, b]) => [id, b.dirName])
+          )}
           loading={loading}
           featureConfig={featureConfig}
           account={account}
@@ -552,7 +716,7 @@ export default function ShirubeApp() {
           onOpenDemo={(id) => void handleOpenDemo(id)}
           onCreateDocument={(title) => void handleCreateDocument(title)}
           onOpenDocument={(doc) => {
-            setLinkedDirHandle(null);
+            handleUnlinkDirectory();
             setActiveDoc(doc);
           }}
           onDuplicateDocument={(doc) => void handleDuplicateDocument(doc)}
@@ -568,7 +732,13 @@ export default function ShirubeApp() {
           config={featureConfig}
           activeDocument={activeDoc}
           linkedDirHandle={linkedDirHandle}
-          onSetLinkedDirHandle={setLinkedDirHandle}
+          onSetLinkedDirHandle={(dir) => {
+            if (dir) {
+              void handleLinkDirectory(dir, { enableLiveSync: true });
+            } else {
+              handleUnlinkDirectory();
+            }
+          }}
           onOpenImportedDocument={persistAndOpenImported}
           onClose={() => setShowExternalSyncModal(false)}
         />

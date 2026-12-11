@@ -14,6 +14,7 @@ export interface AgentChatConfig {
   bridgeUrl: string;
   bridgeToken: string;
   bridgeAgent: BridgeAgentId;
+  bridgeModel: string;
   customCommand: string;
   apiPreset: ApiProviderPreset;
   apiBaseUrl: string;
@@ -27,6 +28,7 @@ export interface DetectedBridgeAgent {
   command: string;
   installed: boolean;
   hint: string;
+  models?: string[];
 }
 
 export interface BridgeHealthResponse {
@@ -57,36 +59,52 @@ export interface AgentChatMessage {
 
 export const API_PROVIDER_PRESETS: Record<
   ApiProviderPreset,
-  { label: string; baseUrl: string; defaultModel: string; requiresKey: boolean }
+  {
+    label: string;
+    baseUrl: string;
+    defaultModel: string;
+    suggestedModels: string[];
+    requiresKey: boolean;
+  }
 > = {
   openai: {
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
+    suggestedModels: ['gpt-4o-mini', 'gpt-4o', 'o4-mini', 'o3-mini'],
     requiresKey: true,
   },
   gemini: {
     label: 'Google Gemini (OpenAI互換)',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     defaultModel: 'gemini-2.5-flash',
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
     requiresKey: true,
   },
   openrouter: {
     label: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'anthropic/claude-3.5-sonnet',
+    defaultModel: 'anthropic/claude-sonnet-4',
+    suggestedModels: [
+      'anthropic/claude-sonnet-4',
+      'openai/gpt-4o',
+      'google/gemini-2.5-pro',
+      'deepseek/deepseek-chat',
+    ],
     requiresKey: true,
   },
   ollama: {
     label: 'Ollama (ローカル LLM)',
     baseUrl: 'http://localhost:11434/v1',
     defaultModel: 'qwen2.5-coder:7b',
+    suggestedModels: ['qwen2.5-coder:7b', 'qwen2.5-coder:14b', 'llama3.2', 'gemma3'],
     requiresKey: false,
   },
   custom: {
     label: 'カスタム OpenAI 互換 API',
     baseUrl: '',
     defaultModel: '',
+    suggestedModels: [],
     requiresKey: false,
   },
 };
@@ -96,6 +114,7 @@ export const DEFAULT_AGENT_CHAT_CONFIG: AgentChatConfig = {
   bridgeUrl: 'http://127.0.0.1:3001',
   bridgeToken: '',
   bridgeAgent: 'claude',
+  bridgeModel: '',
   customCommand: '',
   apiPreset: 'gemini',
   apiBaseUrl: API_PROVIDER_PRESETS.gemini.baseUrl,
@@ -147,6 +166,54 @@ export async function checkBridgeHealth(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Fetches available model IDs from an OpenAI-compatible `/models` endpoint
+ * (OpenAI, Gemini OpenAI-compat, OpenRouter, Ollama, LM Studio, etc.).
+ */
+export async function fetchAvailableApiModels(
+  baseUrl: string,
+  apiKey: string
+): Promise<string[]> {
+  const cleanUrl = baseUrl.replace(/\/+$/, '');
+  if (!cleanUrl) {
+    throw new Error('ベース URL を入力してください。');
+  }
+
+  const headers: Record<string, string> = {};
+  if (apiKey.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+
+  const res = await fetch(`${cleanUrl}/models`, {
+    method: 'GET',
+    headers,
+  });
+
+  if (!res.ok) {
+    throw new Error(`モデル一覧の取得に失敗しました (HTTP ${res.status})`);
+  }
+
+  const payload = (await res.json()) as {
+    data?: Array<{ id?: string }>;
+    models?: Array<{ id?: string; name?: string }>;
+  };
+
+  const ids = new Set<string>();
+  if (Array.isArray(payload.data)) {
+    for (const item of payload.data) {
+      if (item?.id) ids.add(item.id);
+    }
+  }
+  if (Array.isArray(payload.models)) {
+    for (const item of payload.models) {
+      const id = item?.id || item?.name;
+      if (id) ids.add(id.replace(/^models\//, ''));
+    }
+  }
+
+  return [...ids].sort((a, b) => a.localeCompare(b));
 }
 
 function serializeFilesObject(doc: ShirubeDocument): Record<string, string> {
@@ -215,6 +282,7 @@ async function sendViaLocalBridge(params: {
     headers,
     body: JSON.stringify({
       agent: config.bridgeAgent,
+      model: config.bridgeModel,
       customCommand: config.customCommand,
       docId: document.id,
       message,

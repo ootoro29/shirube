@@ -45,12 +45,15 @@ export interface LiveSyncState {
 interface AgentBridgeModalProps {
   document: ShirubeDocument;
   linkedDirHandle: FsDirectoryHandleLike | null;
+  rememberedDirName: string | null;
   liveSync: LiveSyncState;
   onLinkDirectory: (
     dirHandle: FsDirectoryHandleLike,
     options?: { enableLiveSync?: boolean; loadedDoc?: ShirubeDocument }
   ) => Promise<void>;
   onUnlinkDirectory: () => void;
+  onReconnectRememberedDir: () => Promise<boolean>;
+  onForgetRememberedDir: () => Promise<void>;
   onToggleLiveSync: (enabled: boolean) => void;
   onPushNow: () => Promise<void>;
   onPullNow: () => Promise<void>;
@@ -79,9 +82,12 @@ const CLI_EXAMPLES = [
 export default function AgentBridgeModal({
   document,
   linkedDirHandle,
+  rememberedDirName,
   liveSync,
   onLinkDirectory,
   onUnlinkDirectory,
+  onReconnectRememberedDir,
+  onForgetRememberedDir,
   onToggleLiveSync,
   onPushNow,
   onPullNow,
@@ -316,8 +322,52 @@ export default function AgentBridgeModal({
               </p>
             ) : !linkedDirHandle ? (
               <div className="mt-3 space-y-2.5">
+                {rememberedDirName && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border border-[#B7791F]/40 bg-[#B7791F]/5 px-3 py-2">
+                    <div>
+                      <div className="text-[11px] font-semibold text-[#1B1A18]">
+                        前回紐付けたフォルダ: <code className="font-mono">{rememberedDirName}/</code>
+                      </div>
+                      <div className="text-[10.5px] text-[#6E6A63]">
+                        ブラウザ再起動等で一時切断されました。フォルダを選び直さずに 1 クリックで再接続できます。
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setErrorMsg(null);
+                          try {
+                            const ok = await onReconnectRememberedDir();
+                            if (ok) {
+                              setStatusMsg(
+                                `「${rememberedDirName}/」へ再接続しました（通常の自動保存先として再開）。`
+                              );
+                            }
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 border border-[#1B1A18] bg-[#1B1A18] px-2.5 py-1 text-[11px] text-[#FAF9F6] hover:bg-[#33312D] disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        再接続
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void onForgetRememberedDir()}
+                        className="text-[11px] text-[#8F8A80] hover:text-[#9B2C2C] cursor-pointer"
+                      >
+                        記憶を削除
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <p className="leading-relaxed text-[#6E6A63]">
-                  エージェントが開いている作業フォルダ（または空のフォルダ）を選択すると、Shirube の編集とエージェントのファイル編集が自動で相互反映されます。
+                  作業フォルダを接続すると、<strong>通常の自動保存先がこのフォルダ</strong>になり、さらにエージェントによるファイル編集も自動で画面へ反映されます（フォルダ紐付けは文書ごとに記憶されます）。
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -345,7 +395,10 @@ export default function AgentBridgeModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 border border-[#E6E2D8] bg-[#FAF9F6] px-3 py-2">
                   <div>
                     <div className="font-mono text-xs font-semibold text-[#1B1A18]">
-                      {linkedDirHandle.name}/
+                      {linkedDirHandle.name}/{' '}
+                      <span className="ml-1 font-sans text-[10px] font-normal text-[#2C5E47]">
+                        （通常の自動保存先）
+                      </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#6E6A63]">
                       {liveSync.lastSyncAt
@@ -354,7 +407,7 @@ export default function AgentBridgeModal({
                               ? 'エージェント → Shirube'
                               : 'Shirube → フォルダ'
                           }）`
-                        : '待機中（編集を検知すると自動同期します）'}
+                        : '待機中（編集するとこのフォルダへ自動保存されます）'}
                     </div>
                   </div>
                   <label className="inline-flex items-center gap-2 text-[11px] font-medium text-[#1B1A18] cursor-pointer">
@@ -364,7 +417,7 @@ export default function AgentBridgeModal({
                       onChange={(e) => onToggleLiveSync(e.target.checked)}
                       className="h-3.5 w-3.5 accent-[#2B4C7E]"
                     />
-                    双方向ライブ同期（約 1.5 秒監視）
+                    エージェント編集の自動監視（約 1.5 秒）
                   </label>
                 </div>
 
@@ -389,14 +442,25 @@ export default function AgentBridgeModal({
                       エージェントの変更を再読込
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onUnlinkDirectory}
-                    className="inline-flex items-center gap-1 text-[11px] text-[#8F8A80] transition hover:text-[#9B2C2C] cursor-pointer"
-                  >
-                    <Unlink className="h-3 w-3" />
-                    接続解除
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={onUnlinkDirectory}
+                      title="同期を一時停止します（フォルダの記憶は保持されます）"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#6E6A63] transition hover:text-[#1B1A18] cursor-pointer"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      一時切断
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onForgetRememberedDir()}
+                      title="この文書に記憶されているフォルダ紐付けを完全に削除します"
+                      className="text-[11px] text-[#8F8A80] transition hover:text-[#9B2C2C] cursor-pointer"
+                    >
+                      記憶を削除
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

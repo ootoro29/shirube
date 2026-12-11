@@ -97,12 +97,15 @@ interface DocumentEditorViewProps {
   featureConfig: ShirubeFeatureConfig;
   account: CloudAccountState;
   linkedDirHandle: FsDirectoryHandleLike | null;
+  rememberedDirName: string | null;
   liveSync: LiveSyncState;
   onLinkDirectory: (
     dirHandle: FsDirectoryHandleLike,
     options?: { enableLiveSync?: boolean; loadedDoc?: ShirubeDocument }
   ) => Promise<void>;
   onUnlinkDirectory: () => void;
+  onReconnectRememberedDir: () => Promise<boolean>;
+  onForgetRememberedDir: () => Promise<void>;
   onToggleLiveSync: (enabled: boolean) => void;
   onPushNow: () => Promise<void>;
   onPullNow: () => Promise<void>;
@@ -732,9 +735,12 @@ export default function DocumentEditorView({
   featureConfig,
   account,
   linkedDirHandle,
+  rememberedDirName,
   liveSync,
   onLinkDirectory,
   onUnlinkDirectory,
+  onReconnectRememberedDir,
+  onForgetRememberedDir,
   onToggleLiveSync,
   onPushNow,
   onPullNow,
@@ -1309,6 +1315,33 @@ export default function DocumentEditorView({
           <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
             {saveState === 'saving' ? '保存中...' : '保存済'}
           </span>
+          {linkedDirHandle ? (
+            <button
+              type="button"
+              onClick={() => setShowAgentModal(true)}
+              title={`通常の自動保存先: ${linkedDirHandle.name}/`}
+              className="hidden max-w-[160px] items-center gap-1 truncate border border-[#2C5E47]/30 bg-[#2C5E47]/5 px-1.5 py-0.5 font-mono text-[10px] text-[#2C5E47] transition hover:bg-[#2C5E47]/10 md:inline-flex cursor-pointer"
+            >
+              <Folder className="h-3 w-3 shrink-0" />
+              <span className="truncate">{linkedDirHandle.name}/</span>
+            </button>
+          ) : rememberedDirName ? (
+            <button
+              type="button"
+              onClick={() => {
+                void onReconnectRememberedDir().then((ok) => {
+                  if (ok) {
+                    notify(`「${rememberedDirName}/」へ再接続し、自動保存を再開しました`);
+                  }
+                });
+              }}
+              title={`前回紐付けたフォルダ「${rememberedDirName}/」へ1クリックで再接続`}
+              className="hidden max-w-[180px] items-center gap-1 truncate border border-[#B7791F]/40 bg-[#B7791F]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#8A5A12] transition hover:border-[#8A5A12] md:inline-flex cursor-pointer"
+            >
+              <Folder className="h-3 w-3 shrink-0" />
+              <span className="truncate">再接続: {rememberedDirName}/</span>
+            </button>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5 text-xs sm:gap-3.5">
@@ -1811,9 +1844,12 @@ export default function DocumentEditorView({
         <AgentBridgeModal
           document={document}
           linkedDirHandle={linkedDirHandle}
+          rememberedDirName={rememberedDirName}
           liveSync={liveSync}
           onLinkDirectory={onLinkDirectory}
           onUnlinkDirectory={onUnlinkDirectory}
+          onReconnectRememberedDir={onReconnectRememberedDir}
+          onForgetRememberedDir={onForgetRememberedDir}
           onToggleLiveSync={onToggleLiveSync}
           onPushNow={onPushNow}
           onPullNow={onPullNow}

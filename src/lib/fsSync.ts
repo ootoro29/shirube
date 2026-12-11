@@ -4,6 +4,8 @@ import {
   serializeDocumentToFileMap,
 } from './documentCodec';
 
+export type FsPermissionState = 'granted' | 'denied' | 'prompt';
+
 export interface FsDirectoryHandleLike {
   kind: 'directory';
   name: string;
@@ -18,6 +20,37 @@ export interface FsDirectoryHandleLike {
     name: string,
     options?: { create?: boolean }
   ) => Promise<FsFileHandleLike>;
+  queryPermission?: (options?: {
+    mode?: 'read' | 'readwrite';
+  }) => Promise<FsPermissionState>;
+  requestPermission?: (options?: {
+    mode?: 'read' | 'readwrite';
+  }) => Promise<FsPermissionState>;
+}
+
+export async function queryDirectoryPermission(
+  dirHandle: FsDirectoryHandleLike,
+  mode: 'read' | 'readwrite' = 'readwrite'
+): Promise<FsPermissionState> {
+  if (typeof dirHandle.queryPermission !== 'function') return 'granted';
+  try {
+    return await dirHandle.queryPermission({ mode });
+  } catch {
+    return 'prompt';
+  }
+}
+
+export async function requestDirectoryPermission(
+  dirHandle: FsDirectoryHandleLike,
+  mode: 'read' | 'readwrite' = 'readwrite'
+): Promise<boolean> {
+  if (typeof dirHandle.requestPermission !== 'function') return true;
+  try {
+    const state = await dirHandle.requestPermission({ mode });
+    return state === 'granted';
+  } catch {
+    return false;
+  }
 }
 
 interface FsFileHandleLike {

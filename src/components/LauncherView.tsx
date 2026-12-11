@@ -22,6 +22,7 @@ import ShirubeLogo from './ShirubeLogo';
 
 interface LauncherViewProps {
   documents: ShirubeDocument[];
+  dirBindingNames?: Record<string, string>;
   loading: boolean;
   featureConfig: ShirubeFeatureConfig;
   account: CloudAccountState;
@@ -56,6 +57,7 @@ function formatDate(iso: string): string {
 
 export default function LauncherView({
   documents,
+  dirBindingNames = {},
   loading,
   featureConfig,
   account,
@@ -257,6 +259,15 @@ export default function LauncherView({
                         <span>構成 {stats.deckCount}</span>
                         <span>ノート {stats.nodeCount}</span>
                         <span>更新: {formatDate(doc.updatedAt)}</span>
+                        {dirBindingNames[doc.id] && (
+                          <span
+                            title="紐付け済みの自動保存フォルダ"
+                            className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[#2C5E47]"
+                          >
+                            <FolderOpen className="h-3 w-3" />
+                            {dirBindingNames[doc.id]}/
+                          </span>
+                        )}
                       </div>
                     </button>
 

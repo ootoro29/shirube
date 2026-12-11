@@ -52,6 +52,7 @@ function detectAgents() {
       command: 'claude',
       installed: checkCliInstalled('claude'),
       hint: 'npm i -g @anthropic-ai/claude-code',
+      models: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
     },
     {
       id: 'codex',
@@ -59,6 +60,7 @@ function detectAgents() {
       command: 'codex',
       installed: checkCliInstalled('codex'),
       hint: 'npm i -g @openai/codex',
+      models: ['gpt-5-codex', 'o4-mini', 'o3'],
     },
     {
       id: 'gemini',
@@ -66,6 +68,7 @@ function detectAgents() {
       command: 'gemini',
       installed: checkCliInstalled('gemini'),
       hint: 'npm i -g @google/gemini-cli',
+      models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
     },
   ];
 }
@@ -186,11 +189,14 @@ function runCommandAsync(cmd, args, options) {
 
 async function runAgentInWorkspace({
   agent,
+  model,
   customCommand,
   workspaceDir,
   prompt,
   sessionId,
 }) {
+  const cleanModel = typeof model === 'string' ? model.trim() : '';
+
   if (agent === 'claude') {
     const args = [
       '-p',
@@ -200,6 +206,9 @@ async function runAgentInWorkspace({
       '--output-format',
       'json',
     ];
+    if (cleanModel) {
+      args.push('--model', cleanModel);
+    }
     if (sessionId) {
       args.push('--resume', sessionId);
     }
@@ -221,7 +230,7 @@ async function runAgentInWorkspace({
   if (agent === 'codex') {
     const args = sessionId
       ? ['exec', 'resume', '--last', prompt]
-      : ['exec', '--full-auto', prompt];
+      : ['exec', '--full-auto', ...(cleanModel ? ['--model', cleanModel] : []), prompt];
     const res = await runCommandAsync('codex', args, { cwd: workspaceDir });
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `codex が終了コード ${res.code} で失敗しました`);
@@ -233,7 +242,13 @@ async function runAgentInWorkspace({
   }
 
   if (agent === 'gemini') {
-    const args = ['-p', prompt, '--approval-mode', 'auto_edit'];
+    const args = [
+      '-p',
+      prompt,
+      '--approval-mode',
+      'auto_edit',
+      ...(cleanModel ? ['-m', cleanModel] : []),
+    ];
     const res = await runCommandAsync('gemini', args, { cwd: workspaceDir });
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `gemini が終了コード ${res.code} で失敗しました`);
@@ -251,7 +266,7 @@ async function runAgentInWorkspace({
     const res = await runCommandAsync(customCommand, [], {
       cwd: workspaceDir,
       shell: true,
-      env: { SHIRUBE_PROMPT: prompt },
+      env: { SHIRUBE_PROMPT: prompt, SHIRUBE_MODEL: cleanModel },
     });
     if (res.code !== 0 && !res.stdout.trim()) {
       throw new Error(res.stderr.trim() || `カスタムコマンドが終了コード ${res.code} で失敗しました`);
@@ -347,6 +362,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
         const body = await readJsonBody(req);
         const {
           agent = 'claude',
+          model = '',
           customCommand = '',
           docId = 'default',
           message = '',
@@ -377,6 +393,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
 
         const result = await runAgentInWorkspace({
           agent,
+          model,
           customCommand,
           workspaceDir,
           prompt: fullPrompt,
