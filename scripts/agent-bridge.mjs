@@ -271,7 +271,7 @@ async function runAgentInWorkspace({
   const cleanModel = typeof model === 'string' ? model.trim() : '';
 
   if (agent === 'agy') {
-    const args = ['-p', prompt, '--mode', 'accept-edits', '--output-format', 'json'];
+    const args = ['-p', prompt, '--mode', 'auto', '--output-format', 'json'];
     if (cleanModel) {
       args.push('--model', cleanModel);
     }
@@ -284,14 +284,28 @@ async function runAgentInWorkspace({
     }
     try {
       const parsed = JSON.parse(res.stdout.trim());
+      const textReply =
+        (typeof parsed.response === 'string' && parsed.response.trim()) ||
+        (typeof parsed.result === 'string' && parsed.result.trim()) ||
+        (typeof parsed.text === 'string' && parsed.text.trim()) ||
+        '';
+      const denied = Array.isArray(parsed.denied_actions)
+        ? parsed.denied_actions
+            .map((a) => a?.display_name || a?.action)
+            .filter(Boolean)
+        : [];
+      const fallbackReply =
+        denied.length > 0
+          ? `一部の操作（${denied.join(', ')}）が権限により拒否されたため応答が完了しませんでした。指示を言い換えて再試行してください。`
+          : '処理を完了しました。';
       return {
-        reply: parsed.result || parsed.text || parsed.response || res.stdout.trim(),
+        reply: textReply || fallbackReply,
         sessionId: parsed.conversation_id || parsed.session_id || sessionId || null,
         usedModel: parsed.model || cleanModel || null,
       };
     } catch {
       return {
-        reply: res.stdout.trim() || res.stderr.trim(),
+        reply: res.stdout.trim() || res.stderr.trim() || '処理を完了しました。',
         sessionId: sessionId || null,
         usedModel: cleanModel || null,
       };
@@ -499,7 +513,7 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
 
         const fullPrompt = [
           'あなたは 導（Shirube）エディタに統合されたコーディングエージェントです。',
-          'この作業ディレクトリの AGENTS.md / CLAUDE.md の仕様に従い、必要に応じて deck.md, nodes/*.node.md, decks/*/deck.md, _macros.json を直接編集してください。',
+          'この作業ディレクトリの AGENTS.md / CLAUDE.md の仕様に従い、ファイル読み書きツールを使って deck.md, nodes/*.node.md, decks/*/deck.md, _macros.json を直接確認・編集してください（不要なシェルコマンドの実行は避けてください）。',
           focusContext ? `\n[現在の編集コンテキスト]\n${focusContext}` : '',
           `\n[ユーザーからの指示]\n${message}`,
           '\n完了後、行った編集内容や回答を日本語で簡潔に報告してください。',
