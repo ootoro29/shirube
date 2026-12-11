@@ -166,7 +166,7 @@ export default function ExternalSyncModal({
       );
       onSetLinkedDirHandle(handle);
       setStatusMsg(
-        `フォルダ「${handle.name}」へ ${fileCount} ファイルを直接保存しました（以後 Cmd/Ctrl+S で上書き同期）。`
+        `フォルダ「${handle.name}」へ ${fileCount} ファイルを直接保存しました（以後 Ctrl+S で上書き同期）。`
       );
     } catch (err) {
       if ((err as { name?: string })?.name !== 'AbortError') {

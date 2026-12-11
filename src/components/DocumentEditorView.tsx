@@ -46,6 +46,7 @@ import type {
 import type { CloudAccountState } from '@/lib/cloudAccount';
 import {
   DEFAULT_EDITOR_SETTINGS,
+  formatKey,
   loadEditorSettings,
   saveEditorSettings,
   type EditorSettings,
@@ -370,7 +371,7 @@ function ClaimRow({
                   setEditingSentence(false);
                 }
               }}
-              placeholder="見出し・要点を入力（$...$ で数式可 · Ctrl/Cmd+Enter で次の項目を追加）"
+              placeholder={`見出し・要点を入力（$...$ で数式可 · ${formatKey({ mod: true, key: 'Enter' }, editorSettings.keyDisplayStyle)} で次の項目を追加）`}
               className="font-editorial w-full resize-none overflow-hidden border-b border-[#2B4C7E] bg-transparent pb-0.5 text-[16px] leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none"
             />
           ) : (
@@ -1327,13 +1328,72 @@ export default function DocumentEditorView({
     });
   }, [document, onChangeDocument]);
 
-  // Keyboard shortcuts: Cmd/Ctrl + K (Quick Search), Cmd/Ctrl + S (save), Cmd/Ctrl + Z/Shift+Z (Undo/Redo), Cmd/Ctrl + =/-/0 (zoom)
+  const keyStyle = editorSettings.keyDisplayStyle;
+  const fk = (combo: { mod?: boolean; alt?: boolean; shift?: boolean; key: string }) =>
+    formatKey(combo, keyStyle);
+
+  // Keyboard shortcuts:
+  // - Ctrl+K / ⌘K (Quick Search), Ctrl+S / ⌘S (Save), Ctrl+Z/Y / ⌘Z/⌘⇧Z (Undo/Redo), Ctrl+/-/0 (Zoom)
+  // - Alt+← (Back to parent deck / back to 全体), Alt+1/2/3 (全体/ノート/メモ帳), Alt+↑/↓ (Prev/Next note), Alt+S (Slides)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
+      if (showSlideViewer) return; // SlideViewerModal owns its own keyboard shortcuts
       const key = e.key.toLowerCase();
       const tag = (e.target as HTMLElement | null)?.tagName;
       const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      // Alt-based navigation shortcuts (Windows: Alt+..., Mac: ⌥...)
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          if (focusMode !== 'normal') {
+            setFocusMode('normal');
+          } else if (trail.length > 1) {
+            navigateDeckPath(trail.slice(0, -1).map((t) => t.id));
+          }
+          return;
+        }
+        if (e.key === '1') {
+          e.preventDefault();
+          setFocusMode('normal');
+          return;
+        }
+        if (e.key === '2') {
+          e.preventDefault();
+          enterNoteFocusMode();
+          return;
+        }
+        if (e.key === '3') {
+          e.preventDefault();
+          enterScratchpadFocusMode();
+          return;
+        }
+        if (key === 's') {
+          e.preventDefault();
+          setShowSlideViewer(true);
+          return;
+        }
+        if (
+          (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+          currentDeckNotes.length > 1 &&
+          selectedNodeId
+        ) {
+          e.preventDefault();
+          const idx = currentDeckNotes.findIndex((n) => n.node.id === selectedNodeId);
+          if (idx !== -1) {
+            const nextIdx =
+              e.key === 'ArrowUp'
+                ? Math.max(0, idx - 1)
+                : Math.min(currentDeckNotes.length - 1, idx + 1);
+            if (nextIdx !== idx) {
+              setSelectedNodeId(currentDeckNotes[nextIdx].node.id);
+            }
+          }
+          return;
+        }
+      }
+
+      if (!(e.metaKey || e.ctrlKey)) return;
 
       if (key === 'k') {
         e.preventDefault();
@@ -1374,7 +1434,17 @@ export default function DocumentEditorView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [linkedDirHandle, document, handleUndo, handleRedo]);
+  }, [
+    showSlideViewer,
+    focusMode,
+    trail,
+    currentDeckNotes,
+    selectedNodeId,
+    linkedDirHandle,
+    document,
+    handleUndo,
+    handleRedo,
+  ]);
 
   const mutateCurrentDeck = (updater: (d: DeckItem) => DeckItem) => {
     const now = Date.now();
@@ -1966,7 +2036,7 @@ export default function DocumentEditorView({
               type="button"
               disabled={undoStack.length === 0}
               onClick={handleUndo}
-              title="元に戻す (Ctrl/Cmd + Z)"
+              title={`元に戻す (${fk({ mod: true, key: 'Z' })})`}
               className="p-1 text-[#8F8A80] transition hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
             >
               <Undo2 className="h-3.5 w-3.5" />
@@ -1975,7 +2045,7 @@ export default function DocumentEditorView({
               type="button"
               disabled={redoStack.length === 0}
               onClick={handleRedo}
-              title="やり直す (Ctrl/Cmd + Shift + Z)"
+              title={`やり直す (${keyStyle === 'mac' ? fk({ mod: true, shift: true, key: 'Z' }) : fk({ mod: true, key: 'Y' })})`}
               className="p-1 text-[#8F8A80] transition hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
             >
               <Redo2 className="h-3.5 w-3.5" />
@@ -1995,6 +2065,7 @@ export default function DocumentEditorView({
               role="tab"
               aria-selected={focusMode === 'normal'}
               onClick={() => setFocusMode('normal')}
+              title={`全体表示 (${fk({ alt: true, key: '1' })})`}
               className={`px-2 py-0.5 transition cursor-pointer ${
                 focusMode === 'normal'
                   ? 'bg-white font-medium text-[#1B1A18] shadow-2xs'
@@ -2008,7 +2079,7 @@ export default function DocumentEditorView({
               role="tab"
               aria-selected={focusMode === 'note'}
               onClick={enterNoteFocusMode}
-              title="ノートを大きく表示"
+              title={`ノートを大きく表示 (${fk({ alt: true, key: '2' })})`}
               className={`px-2 py-0.5 transition cursor-pointer ${
                 focusMode === 'note'
                   ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
@@ -2022,7 +2093,7 @@ export default function DocumentEditorView({
               role="tab"
               aria-selected={focusMode === 'scratchpad'}
               onClick={enterScratchpadFocusMode}
-              title="メモ帳を大きく表示"
+              title={`メモ帳を大きく表示 (${fk({ alt: true, key: '3' })})`}
               className={`inline-flex items-center gap-1 px-2 py-0.5 transition cursor-pointer ${
                 focusMode === 'scratchpad'
                   ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
@@ -2036,17 +2107,17 @@ export default function DocumentEditorView({
             </button>
           </div>
 
-          {/* Quick Search (Ctrl/Cmd + K) */}
+          {/* Quick Search */}
           <button
             type="button"
             onClick={() => setShowQuickSearch(true)}
-            title="文書内を横断検索 (Ctrl/Cmd + K)"
+            title={`文書内を横断検索 (${fk({ mod: true, key: 'K' })})`}
             className="inline-flex items-center gap-1.5 border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
           >
             <Search className="h-3 w-3" />
             <span className="hidden sm:inline">検索</span>
             <kbd className="hidden font-mono text-[9.5px] text-[#9E9990] md:inline">
-              ⌘K
+              {fk({ mod: true, key: 'K' })}
             </kbd>
           </button>
 
@@ -2066,6 +2137,7 @@ export default function DocumentEditorView({
           <button
             type="button"
             onClick={() => setShowSlideViewer(true)}
+            title={`スライド表示を開く (${fk({ alt: true, key: 'S' })})`}
             className="inline-flex items-center gap-1.5 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
           >
             <Presentation className="h-3.5 w-3.5" />
@@ -2148,6 +2220,45 @@ export default function DocumentEditorView({
                         className="px-1.5 py-0.5 hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
                       >
                         <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Key Label Style Switcher (Windows / Mac) */}
+                  <div className="flex items-center justify-between border-b border-[#ECE8DF] px-2 py-1.5 text-[11px] text-[#6E6A63]">
+                    <span>キー表記</span>
+                    <div className="inline-flex items-center border border-[#E6E2D8] bg-[#FAF9F6] text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateEditorSettings({
+                            ...editorSettings,
+                            keyDisplayStyle: 'windows',
+                          })
+                        }
+                        className={`px-2 py-0.5 transition cursor-pointer ${
+                          keyStyle === 'windows'
+                            ? 'bg-white font-semibold text-[#1B1A18]'
+                            : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                        }`}
+                      >
+                        Win
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateEditorSettings({
+                            ...editorSettings,
+                            keyDisplayStyle: 'mac',
+                          })
+                        }
+                        className={`border-l border-[#E6E2D8] px-2 py-0.5 transition cursor-pointer ${
+                          keyStyle === 'mac'
+                            ? 'bg-white font-semibold text-[#1B1A18]'
+                            : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                        }`}
+                      >
+                        Mac
                       </button>
                     </div>
                   </div>
@@ -2286,8 +2397,24 @@ export default function DocumentEditorView({
           aria-label="構成の階層"
           className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E6E2D8] bg-white px-6 py-2 text-xs text-[#6E6A63]"
         >
-          <div className="flex min-w-0 items-center gap-1.5">
-            {trail.map((item, idx) => {
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                navigateDeckPath(trail.slice(0, -1).map((t) => t.id))
+              }
+              title={`元の構成「${trail[trail.length - 2].title || '無題の構成'}」へ戻る (${fk({ alt: true, key: '←' })})`}
+              className="inline-flex shrink-0 items-center gap-1 border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-0.5 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
+            >
+              <ArrowLeft className="h-3 w-3" />
+              <span>元の構成へ戻る</span>
+              <kbd className="hidden font-mono text-[9.5px] text-[#8F8A80] sm:inline">
+                {fk({ alt: true, key: '←' })}
+              </kbd>
+            </button>
+            <span className="text-[#E6E2D8]">|</span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              {trail.map((item, idx) => {
               const isLast = idx === trail.length - 1;
               return (
                 <React.Fragment key={item.id}>
@@ -2310,6 +2437,7 @@ export default function DocumentEditorView({
                 </React.Fragment>
               );
             })}
+            </div>
           </div>
 
           <button
@@ -2939,6 +3067,7 @@ export default function DocumentEditorView({
         <SlideViewerModal
           rootDeck={currentDeck}
           macros={document.macros}
+          keyDisplayStyle={editorSettings.keyDisplayStyle}
           onToggleClaimReview={toggleClaimReviewInDeck}
           onClose={() => setShowSlideViewer(false)}
         />
