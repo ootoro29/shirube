@@ -2,9 +2,33 @@ import type { Metadata, Viewport } from 'next';
 import 'katex/dist/katex.min.css';
 import './globals.css';
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://shirube.pages.dev';
+const SITE_TITLE = '導 — Shirube';
+const SITE_DESCRIPTION =
+  '木構造で論理の骨格（構成）を組み立て、証明・数式・コード・図形をノートとして繋ぐローカルファーストの研究・学習エディタ。Obsidian 連携・AI エージェント・PDF 出力対応。';
+
 export const metadata: Metadata = {
-  title: '導 — Shirube',
-  description: '導（Shirube）— 木構造の構造化エディタ',
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: SITE_TITLE,
+    template: '%s | 導 — Shirube',
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: '導 — Shirube',
+  keywords: [
+    'Shirube',
+    '導',
+    'Markdown',
+    'LaTeX',
+    'KaTeX',
+    'Obsidian',
+    '構造化エディタ',
+    '研究ノート',
+    '学習ノート',
+    '木構造',
+    'AIエージェント',
+  ],
+  authors: [{ name: 'ootoro29', url: 'https://github.com/ootoro29' }],
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [
@@ -12,6 +36,27 @@ export const metadata: Metadata = {
       { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
     ],
     apple: '/icon-192.png',
+  },
+  openGraph: {
+    type: 'website',
+    locale: 'ja_JP',
+    siteName: SITE_TITLE,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: '/og-image.svg',
+        width: 1200,
+        height: 630,
+        alt: '導 — Shirube（木構造の研究・学習エディタ）',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ['/og-image.svg'],
   },
 };
 

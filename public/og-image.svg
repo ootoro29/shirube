@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#F7F5F0" />
+  <rect x="44" y="44" width="1112" height="542" fill="#FFFFFF" stroke="#CFC9BC" stroke-width="2" />
+  <rect x="44" y="44" width="1112" height="8" fill="#2B4C7E" />
+  <!-- Editorial mark -->
+  <g transform="translate(108, 128)">
+    <rect x="0" y="0" width="84" height="84" rx="4" fill="#1B1A18" />
+    <text x="42" y="59" text-anchor="middle" fill="#FAF9F6" font-family="Hiragino Mincho ProN, Yu Mincho, Georgia, serif" font-size="48" font-weight="600">導</text>
+    <text x="112" y="46" fill="#1B1A18" font-family="Hiragino Mincho ProN, Yu Mincho, Georgia, serif" font-size="52" font-weight="600">導 — Shirube</text>
+    <text x="114" y="78" fill="#6E6A63" font-family="Inter, Hiragino Kaku Gothic ProN, sans-serif" font-size="22">木構造で論理の骨格を組み立て、根拠ノートと繋ぐ研究・学習エディタ</text>
+  </g>
+  <!-- Subtle Tree Diagram Illustration -->
+  <g transform="translate(110, 275)">
+    <path d="M 220 90 C 280 90, 280 36, 340 36" fill="none" stroke="#CFC9BC" stroke-width="2.5" />
+    <path d="M 220 90 C 280 90, 280 144, 340 144" fill="none" stroke="#CFC9BC" stroke-width="2.5" />
+    <path d="M 590 36 C 650 36, 650 18, 710 18" fill="none" stroke="#CFC9BC" stroke-width="2" />
+    <path d="M 590 36 C 650 36, 650 76, 710 76" fill="none" stroke="#CFC9BC" stroke-width="2" />
+    <path d="M 590 144 C 650 144, 650 144, 710 144" fill="none" stroke="#CFC9BC" stroke-width="2" />
+    <path d="M 820 42 Q 910 90 820 130" fill="none" stroke="#2B4C7E" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="6 4" />
+    <!-- Root Deck -->
+    <rect x="0" y="54" width="220" height="72" fill="#FFFFFF" stroke="#1B1A18" stroke-width="2" />
+    <text x="20" y="84" fill="#2B4C7E" font-family="monospace" font-size="13">DECK</text>
+    <text x="20" y="109" fill="#1B1A18" font-family="Hiragino Mincho ProN, serif" font-size="20" font-weight="600">論理の骨格（構成）</text>
+    <!-- Section 1 -->
+    <rect x="340" y="6" width="250" height="60" fill="#FAF9F6" stroke="#CFC9BC" stroke-width="1.5" />
+    <text x="358" y="42" fill="#1B1A18" font-family="Hiragino Kaku Gothic ProN, sans-serif" font-size="17">01. 主張・見出し数式</text>
+    <!-- Section 2 -->
+    <rect x="340" y="114" width="250" height="60" fill="#FAF9F6" stroke="#CFC9BC" stroke-width="1.5" />
+    <text x="358" y="150" fill="#1B1A18" font-family="Hiragino Kaku Gothic ProN, sans-serif" font-size="17">02. サブ構成・応用</text>
+    <!-- Notes -->
+    <rect x="710" y="-6" width="260" height="48" fill="#FFFFFF" stroke="#2B4C7E" stroke-width="1.5" />
+    <text x="728" y="23" fill="#2B4C7E" font-family="Hiragino Kaku Gothic ProN, sans-serif" font-size="15">ノート: 証明・LaTeX・コード</text>
+    <rect x="710" y="52" width="260" height="48" fill="#FFFFFF" stroke="#CFC9BC" stroke-width="1.5" />
+    <text x="728" y="81" fill="#5C5850" font-family="Hiragino Kaku Gothic ProN, sans-serif" font-size="15">ノート: Mermaid / SVG 図形</text>
+    <rect x="710" y="120" width="260" height="48" fill="#FFFFFF" stroke="#CFC9BC" stroke-width="1.5" />
+    <text x="728" y="149" fill="#5C5850" font-family="Hiragino Kaku Gothic ProN, sans-serif" font-size="15">[[Wikilink]] / Obsidian 連携</text>
+  </g>
+  <!-- Footer strip -->
+  <line x1="108" y1="510" x2="1092" y2="510" stroke="#E6E2D8" stroke-width="1.5" />
+  <text x="108" y="548" fill="#8F8A80" font-family="monospace" font-size="16">Markdown · KaTeX · Mermaid/SVG · Obsidian · AI Agent · PDF Export · Local-First</text>
+</svg>

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "[pre-commit] Checking bridge script, TypeScript types, and unit tests..."
+node --check scripts/agent-bridge.mjs
+npm run typecheck
+npm test
+echo "[pre-commit] All checks passed."

@@ -1,6 +1,6 @@
 {
   "name": "shirube",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,6 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test": "node --import ./tests/ts-alias-loader.mjs --test tests/shirube.test.ts",
+    "prepare": "git config core.hooksPath .githooks || true",
     "shirube": "node scripts/shirube.mjs",
     "shirube:update": "node scripts/shirube.mjs update",
     "shirube:version": "node scripts/shirube.mjs version"
