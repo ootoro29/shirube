@@ -1,12 +1,16 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   ImagePlus,
   Maximize2,
   Minimize2,
+  Plus,
   Shapes,
   Sigma,
   Trash2,
@@ -35,9 +39,17 @@ const CODE_LANGUAGES = [
   'text',
 ];
 
+export interface DeckNoteLinkOption {
+  id: string;
+  title: string;
+  sectionHeading: string;
+}
+
 interface EvidencePanelProps {
   claim: ClaimItem;
   node: NodeItem;
+  deckNotes?: DeckNoteLinkOption[];
+  onSelectNode?: (nodeId: string) => void;
   macros: Record<string, string>;
   editorSettings: EditorSettings;
   zoomPercent: number;
@@ -68,6 +80,8 @@ function loadPreferredNoteMode(hasContent: boolean): PanelMode {
 export default function EvidencePanel({
   claim,
   node,
+  deckNotes = [],
+  onSelectNode,
   macros,
   editorSettings,
   zoomPercent,
@@ -92,9 +106,63 @@ export default function EvidencePanel({
     }
   };
   const [codeLang, setCodeLang] = useState('python');
+  const [showInsertMenu, setShowInsertMenu] = useState(false);
   const [showDiagramStudio, setShowDiagramStudio] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollSyncLockRef = useRef<'editor' | 'preview' | null>(null);
+  const scrollUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Bidirectional proportional scroll sync between editor and preview in split mode
+  useEffect(() => {
+    if (mode !== 'split') return;
+    const editorEl = textareaRef.current;
+    const previewEl = previewScrollRef.current;
+    if (!editorEl || !previewEl) return;
+
+    const unlockLater = () => {
+      if (scrollUnlockTimerRef.current) clearTimeout(scrollUnlockTimerRef.current);
+      scrollUnlockTimerRef.current = setTimeout(() => {
+        scrollSyncLockRef.current = null;
+      }, 70);
+    };
+
+    const onEditorScroll = () => {
+      if (scrollSyncLockRef.current === 'preview') return;
+      const maxEditor = editorEl.scrollHeight - editorEl.clientHeight;
+      const maxPreview = previewEl.scrollHeight - previewEl.clientHeight;
+      if (maxEditor <= 0 || maxPreview <= 0) return;
+      scrollSyncLockRef.current = 'editor';
+      previewEl.scrollTop = (editorEl.scrollTop / maxEditor) * maxPreview;
+      unlockLater();
+    };
+
+    const onPreviewScroll = () => {
+      if (scrollSyncLockRef.current === 'editor') return;
+      const maxEditor = editorEl.scrollHeight - editorEl.clientHeight;
+      const maxPreview = previewEl.scrollHeight - previewEl.clientHeight;
+      if (maxEditor <= 0 || maxPreview <= 0) return;
+      scrollSyncLockRef.current = 'preview';
+      editorEl.scrollTop = (previewEl.scrollTop / maxPreview) * maxEditor;
+      unlockLater();
+    };
+
+    editorEl.addEventListener('scroll', onEditorScroll, { passive: true });
+    previewEl.addEventListener('scroll', onPreviewScroll, { passive: true });
+    return () => {
+      editorEl.removeEventListener('scroll', onEditorScroll);
+      previewEl.removeEventListener('scroll', onPreviewScroll);
+      if (scrollUnlockTimerRef.current) clearTimeout(scrollUnlockTimerRef.current);
+    };
+  }, [mode, node.id]);
+
+  const currentNoteIndex = deckNotes.findIndex((n) => n.id === node.id);
+  const prevNote = currentNoteIndex > 0 ? deckNotes[currentNoteIndex - 1] : null;
+  const nextNote =
+    currentNoteIndex >= 0 && currentNoteIndex < deckNotes.length - 1
+      ? deckNotes[currentNoteIndex + 1]
+      : null;
 
   const renderedTopic = useMemo(
     () => renderInlineMathText(claim.topicSentence || '（無題の主張）', macros),
@@ -202,6 +270,47 @@ export default function EvidencePanel({
     <aside className="flex h-full min-h-0 w-full flex-col bg-[#FAF9F6]">
       {/* Header */}
       <div className="shrink-0 border-b border-[#E6E2D8] bg-white px-4 py-3 sm:px-6 sm:py-3.5">
+        {/* Compact Note-to-Note Navigation Bar (when 2+ notes exist in current deck) */}
+        {deckNotes.length > 1 && onSelectNode && (
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#F2EFE8] pb-2 text-[11px]">
+            <div className="flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={!prevNote}
+                onClick={() => prevNote && onSelectNode(prevNote.id)}
+                title={prevNote ? `前のノート: ${prevNote.title}` : '前のノートはありません'}
+                className="p-0.5 text-[#6E6A63] hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <select
+                value={node.id}
+                onChange={(e) => onSelectNode(e.target.value)}
+                aria-label="別のノートへ移動"
+                className="max-w-[240px] truncate border border-[#E6E2D8] bg-[#FAF9F6] px-2 py-0.5 text-[11px] text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none cursor-pointer"
+              >
+                {deckNotes.map((n, idx) => (
+                  <option key={n.id} value={n.id}>
+                    {idx + 1}. {n.title || '無題のノート'}（{n.sectionHeading}）
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!nextNote}
+                onClick={() => nextNote && onSelectNode(nextNote.id)}
+                title={nextNote ? `次のノート: ${nextNote.title}` : '次のノートはありません'}
+                className="p-0.5 text-[#6E6A63] hover:text-[#1B1A18] disabled:opacity-25 cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <span className="shrink-0 font-mono text-[10px] text-[#9E9990]">
+              {currentNoteIndex >= 0 ? `${currentNoteIndex + 1} / ${deckNotes.length}` : ''}
+            </span>
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-[10px] tracking-[0.12em] text-[#8F8A80]">
@@ -259,9 +368,9 @@ export default function EvidencePanel({
           </div>
         </div>
 
-        {/* Mode & Status */}
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#F0EDE6] pt-2.5">
-          <div className="flex items-center gap-3.5 text-xs">
+        {/* Single-line Compact Mode, Quick Insert & Status Bar */}
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#F0EDE6] pt-2">
+          <div className="flex items-center gap-3 text-xs">
             {(
               [
                 ['write', '書く'],
@@ -284,116 +393,159 @@ export default function EvidencePanel({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={toggleStatus}
-            className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[11px] transition cursor-pointer ${
-              isVerified
-                ? 'border-[#2C5E47] bg-[#2C5E47] text-white'
-                : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18] hover:text-[#1B1A18]'
-            }`}
-          >
-            {isVerified && <Check className="h-3 w-3" />}
-            {isVerified ? '検証済' : '下書き'}
-          </button>
-        </div>
+          <div className="flex items-center gap-1.5 text-[11px] text-[#5C5850]">
+            {(mode === 'write' || mode === 'split') && (
+              <>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) void handleAddImageFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  title="画像を添付"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">画像</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDiagramStudio(true)}
+                  title="図形を作成して挿入（Mermaid / SVG）"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[#2B4C7E] transition hover:opacity-80 cursor-pointer"
+                >
+                  <Shapes className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">図形</span>
+                </button>
 
-        {/* Insert helper bar (shown in write / split modes) */}
-        {(mode === 'write' || mode === 'split') && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#F2EFE8] pt-2 text-[11px] text-[#5C5850]">
-            <select
-              value={codeLang}
-              onChange={(e) => setCodeLang(e.target.value)}
-              aria-label="コード言語"
-              className="border border-[#CFC9BC] bg-[#FAF9F6] px-1.5 py-0.5 font-mono text-[11px] text-[#1B1A18] focus:outline-none"
-            >
-              {CODE_LANGUAGES.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleInsertCodeBlock}
-              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
-            >
-              <Code2 className="h-3 w-3" />
-              <span>コード</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleInsertAlignedMath}
-              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
-            >
-              <Sigma className="h-3 w-3" />
-              <span>aligned</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleInsertTheoremBox}
-              title="定義・定理の引用枠を挿入"
-              className="border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
-            >
-              定義/定理
-            </button>
-            <button
-              type="button"
-              onClick={handleInsertProofTemplate}
-              title="証明テンプレート（仮定→数式→■）を挿入"
-              className="border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
-            >
-              証明枠
-            </button>
-            <button
-              type="button"
-              onClick={handleInsertReference}
-              title="参考文献リンク行を挿入"
-              className="border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
-            >
-              文献
-            </button>
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files) void handleAddImageFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => imageInputRef.current?.click()}
-              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
-            >
-              <ImagePlus className="h-3 w-3" />
-              <span>画像</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowDiagramStudio(true)}
-              title="Mermaid / SVG でプログラマブルに図形を作成して挿入"
-              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 text-[#2B4C7E] transition hover:border-[#2B4C7E] cursor-pointer"
-            >
-              <Shapes className="h-3 w-3" />
-              <span>図形作成</span>
-            </button>
-            {onPromoteFormulaToClaim && (
-              <button
-                type="button"
-                onClick={handlePromoteFormula}
-                title="選択中の数式（未選択ならノート内の最初の数式）を親主張の代表数式へ反映"
-                className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 text-[#2C5E47] transition hover:border-[#2C5E47] cursor-pointer"
-              >
-                <Sigma className="h-3 w-3" />
-                <span>代表数式へ反映</span>
-              </button>
+                {/* Compact +挿入 dropdown (prevents 2-row wrapping on narrow screens) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowInsertMenu((v) => !v)}
+                    className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2 py-0.5 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>挿入</span>
+                    <ChevronDown className="h-3 w-3 opacity-70" />
+                  </button>
+
+                  {showInsertMenu && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-20"
+                        onClick={() => setShowInsertMenu(false)}
+                      />
+                      <div className="absolute right-0 z-30 mt-1 w-56 border border-[#CFC9BC] bg-white p-1.5 text-xs shadow-lg">
+                        <div className="flex items-center gap-1.5 border-b border-[#ECE8DF] px-2 py-1.5">
+                          <select
+                            value={codeLang}
+                            onChange={(e) => setCodeLang(e.target.value)}
+                            aria-label="コード言語"
+                            className="min-w-0 flex-1 border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 font-mono text-[10.5px] text-[#1B1A18] focus:outline-none"
+                          >
+                            {CODE_LANGUAGES.map((lang) => (
+                              <option key={lang} value={lang}>
+                                {lang}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowInsertMenu(false);
+                              handleInsertCodeBlock();
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 border border-[#1B1A18] bg-[#1B1A18] px-2 py-0.5 text-[10.5px] text-[#FAF9F6] cursor-pointer"
+                          >
+                            <Code2 className="h-3 w-3" />
+                            コード
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowInsertMenu(false);
+                            handleInsertAlignedMath();
+                          }}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          <Sigma className="h-3.5 w-3.5 text-[#5C5850]" />
+                          複数行の数式 (aligned)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowInsertMenu(false);
+                            handleInsertTheoremBox();
+                          }}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          定義・定理の枠
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowInsertMenu(false);
+                            handleInsertProofTemplate();
+                          }}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          証明テンプレート
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowInsertMenu(false);
+                            handleInsertReference();
+                          }}
+                          className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
+                        >
+                          参考文献リンク
+                        </button>
+                        {onPromoteFormulaToClaim && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowInsertMenu(false);
+                              handlePromoteFormula();
+                            }}
+                            className="mt-1 flex w-full items-center gap-2 border-t border-[#ECE8DF] px-2 pt-2 pb-1.5 text-left text-[#2C5E47] hover:bg-[#FAF9F6] cursor-pointer"
+                          >
+                            <Sigma className="h-3.5 w-3.5" />
+                            見出し数式へ反映
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </>
             )}
+
+            <button
+              type="button"
+              onClick={toggleStatus}
+              className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] transition cursor-pointer ${
+                isVerified
+                  ? 'border-[#2C5E47] bg-[#2C5E47] text-white'
+                  : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18] hover:text-[#1B1A18]'
+              }`}
+            >
+              {isVerified && <Check className="h-3 w-3" />}
+              {isVerified ? '完了' : '下書き'}
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Body */}
@@ -476,7 +628,10 @@ export default function EvidencePanel({
                 className="px-4 py-3 leading-relaxed sm:px-6 sm:py-4"
               />
             </div>
-            <div className="h-1/2 overflow-y-auto bg-white px-5 py-4 sm:px-6 sm:py-5">
+            <div
+              ref={previewScrollRef}
+              className="h-1/2 overflow-y-auto bg-white px-5 py-4 sm:px-6 sm:py-5"
+            >
               {node.content.trim() || nodeImages.length > 0 ? (
                 <div style={{ zoom: `${zoomPercent}%` }} className="space-y-4">
                   {node.content.trim() && (

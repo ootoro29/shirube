@@ -359,7 +359,7 @@ function ClaimRow({
                   setEditingSentence(false);
                 }
               }}
-              placeholder="トピックセンテンス（1文の主張、$...$ で数式可 · Ctrl/Cmd+Enter で次の主張を追加）"
+              placeholder="見出し・要点を入力（$...$ で数式可 · Ctrl/Cmd+Enter で次の項目を追加）"
               className="font-editorial w-full resize-none overflow-hidden border-b border-[#2B4C7E] bg-transparent pb-0.5 text-[16px] leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none"
             />
           ) : (
@@ -370,7 +370,7 @@ function ClaimRow({
               dangerouslySetInnerHTML={{
                 __html:
                   renderedSentence ||
-                  '<span class="text-[#9E9990]">（クリックして主張を入力）</span>',
+                  '<span class="text-[#9E9990]">（クリックして入力）</span>',
               }}
             />
           )}
@@ -386,7 +386,7 @@ function ClaimRow({
               className="mt-2.5 border border-[#CFC9BC] bg-white"
             >
               <div className="flex items-center justify-between border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
-                <span>代表数式（LaTeX、$$不要 ・ \ で補完 ・ 外クリックで確定）</span>
+                <span>見出し数式（LaTeX、$$不要 ・ \ で補完 ・ 外クリックで確定）</span>
                 <button
                   type="button"
                   onClick={() => setEditingFormula(false)}
@@ -964,6 +964,9 @@ export default function DocumentEditorView({
   const dragClaimRef = useRef<{ sectionId: string; claimId: string } | null>(null);
   const deckScrollRef = useRef<HTMLElement | null>(null);
   const scrollTopByDeckRef = useRef<Record<string, number>>({});
+  const scratchpadTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scratchpadPreviewRef = useRef<HTMLDivElement | null>(null);
+  const scratchpadScrollLockRef = useRef<'editor' | 'preview' | null>(null);
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(
     DEFAULT_EDITOR_SETTINGS
   );
@@ -1124,6 +1127,64 @@ export default function DocumentEditorView({
     }
     return list;
   }, [currentDeck]);
+
+  // Direct notes list formatted for EvidencePanel note-to-note navigation
+  const deckNoteLinks = useMemo(
+    () =>
+      currentDeckNotes.map((n) => ({
+        id: n.node.id,
+        title: n.node.title,
+        sectionHeading: n.sectionHeading,
+      })),
+    [currentDeckNotes]
+  );
+
+  // Bidirectional proportional scroll sync for the Scratchpad split view
+  useEffect(() => {
+    if (focusMode !== 'scratchpad') return;
+    const editor = scratchpadTextareaRef.current;
+    const preview = scratchpadPreviewRef.current;
+    if (!editor || !preview) return;
+
+    let unlockTimer: number | null = null;
+    const scheduleUnlock = () => {
+      if (unlockTimer !== null) window.clearTimeout(unlockTimer);
+      unlockTimer = window.setTimeout(() => {
+        scratchpadScrollLockRef.current = null;
+      }, 70);
+    };
+
+    const onEditorScroll = () => {
+      if (scratchpadScrollLockRef.current === 'preview') return;
+      scratchpadScrollLockRef.current = 'editor';
+      const maxEditor = editor.scrollHeight - editor.clientHeight;
+      const maxPreview = preview.scrollHeight - preview.clientHeight;
+      if (maxEditor > 0 && maxPreview > 0) {
+        preview.scrollTop = (editor.scrollTop / maxEditor) * maxPreview;
+      }
+      scheduleUnlock();
+    };
+
+    const onPreviewScroll = () => {
+      if (scratchpadScrollLockRef.current === 'editor') return;
+      scratchpadScrollLockRef.current = 'preview';
+      const maxEditor = editor.scrollHeight - editor.clientHeight;
+      const maxPreview = preview.scrollHeight - preview.clientHeight;
+      if (maxEditor > 0 && maxPreview > 0) {
+        editor.scrollTop = (preview.scrollTop / maxPreview) * maxEditor;
+      }
+      scheduleUnlock();
+    };
+
+    editor.addEventListener('scroll', onEditorScroll, { passive: true });
+    preview.addEventListener('scroll', onPreviewScroll, { passive: true });
+    return () => {
+      editor.removeEventListener('scroll', onEditorScroll);
+      preview.removeEventListener('scroll', onPreviewScroll);
+      if (unlockTimer !== null) window.clearTimeout(unlockTimer);
+      scratchpadScrollLockRef.current = null;
+    };
+  }, [focusMode]);
 
   // Restore saved scroll position whenever returning to a Deck or switching back from focus mode
   useEffect(() => {
@@ -1850,10 +1911,10 @@ export default function DocumentEditorView({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
-          {/* Compact Workspace Focus Mode Switcher: 構成 / ノート / 仮メモ */}
+          {/* Compact Workspace View Switcher: 全体 / ノート / メモ帳 */}
           <div
             role="tablist"
-            aria-label="編集画面モード"
+            aria-label="表示切替"
             className="inline-flex items-center border border-[#E6E2D8] bg-[#FAF9F6] p-0.5 text-[11px]"
           >
             <button
@@ -1867,14 +1928,14 @@ export default function DocumentEditorView({
                   : 'text-[#6E6A63] hover:text-[#1B1A18]'
               }`}
             >
-              構成
+              全体
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={focusMode === 'note'}
               onClick={enterNoteFocusMode}
-              title="ノートだけ集中編集画面へ切替"
+              title="ノートを大きく表示"
               className={`px-2 py-0.5 transition cursor-pointer ${
                 focusMode === 'note'
                   ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
@@ -1888,14 +1949,14 @@ export default function DocumentEditorView({
               role="tab"
               aria-selected={focusMode === 'scratchpad'}
               onClick={enterScratchpadFocusMode}
-              title="仮メモだけ集中編集画面へ切替"
+              title="メモ帳を大きく表示"
               className={`inline-flex items-center gap-1 px-2 py-0.5 transition cursor-pointer ${
                 focusMode === 'scratchpad'
                   ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
                   : 'text-[#6E6A63] hover:text-[#1B1A18]'
               }`}
             >
-              仮メモ
+              メモ帳
               {document.scratchpad?.trim() && (
                 <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]" />
               )}
@@ -2027,7 +2088,7 @@ export default function DocumentEditorView({
                     className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
                   >
                     <Sigma className="h-3.5 w-3.5 text-[#5C5850]" />
-                    カスタム LaTeX マクロ
+                    数式マクロ
                   </button>
                   <button
                     type="button"
@@ -2038,7 +2099,7 @@ export default function DocumentEditorView({
                     className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-[#1B1A18] hover:bg-[#FAF9F6] cursor-pointer"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5 text-[#5C5850]" />
-                    エディタ補助設定
+                    入力サポート
                   </button>
                   <button
                     type="button"
@@ -2050,7 +2111,7 @@ export default function DocumentEditorView({
                   >
                     <span className="inline-flex items-center gap-2">
                       <Cloud className="h-3.5 w-3.5 text-[#5C5850]" />
-                      外部サービス連携
+                      フォルダ同期・共有
                     </span>
                     {linkedDirHandle && (
                       <span className="text-[10px] text-[#2C5E47]">接続中</span>
@@ -2186,20 +2247,20 @@ export default function DocumentEditorView({
           />
         )}
 
-        {/* FOCUS VIEW A: Scratchpad-only Fullscreen Editor */}
+        {/* VIEW A: Scratchpad Split Editor */}
         {focusMode === 'scratchpad' ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F6]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-2 text-xs">
               <div className="flex items-center gap-2">
-                <StickyNote className="h-4 w-4 text-[#2B4C7E]" />
-                <span className="font-editorial font-semibold text-[#1B1A18]">
-                  仮メモ集中モード
+                <StickyNote className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                <span className="font-editorial font-medium text-[#1B1A18]">
+                  メモ帳
                 </span>
                 <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
-                  思考を止めずに書き殴り、区切りで主張・ノート・AI整理へ昇格
+                  思いついた式やメモを書き留めて、あとから構成やノートへ移せます
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={!document.scratchpad?.trim()}
@@ -2207,9 +2268,9 @@ export default function DocumentEditorView({
                     promoteScratchpadToClaims();
                     setFocusMode('normal');
                   }}
-                  className="border border-[#CFC9BC] bg-white px-2.5 py-1 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                  className="border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
                 >
-                  各行を主張へ追加
+                  項目として追加
                 </button>
                 <button
                   type="button"
@@ -2218,25 +2279,25 @@ export default function DocumentEditorView({
                     promoteScratchpadToNote();
                     setFocusMode('note');
                   }}
-                  className="border border-[#CFC9BC] bg-white px-2.5 py-1 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                  className="border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
                 >
-                  ノート化して開く
+                  ノートに保存
                 </button>
                 <button
                   type="button"
                   disabled={!document.scratchpad?.trim()}
                   onClick={sendScratchpadToAgent}
-                  className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2.5 py-1 text-[11px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2 py-0.5 text-[11px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
                 >
                   <Bot className="h-3 w-3" />
-                  AIで整理
+                  AIでまとめる
                 </button>
                 <button
                   type="button"
                   onClick={() => setFocusMode('normal')}
-                  className="border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1 text-[11px] text-[#5C5850] hover:text-[#1B1A18] cursor-pointer"
+                  className="px-2 py-0.5 text-[11px] text-[#6E6A63] hover:text-[#1B1A18] cursor-pointer"
                 >
-                  構成へ戻る
+                  全体表示へ
                 </button>
               </div>
             </div>
@@ -2245,6 +2306,7 @@ export default function DocumentEditorView({
               <div className="flex min-h-0 flex-col bg-white p-5">
                 <SmartMarkdownTextarea
                   autoFocus
+                  textareaRefExternal={scratchpadTextareaRef}
                   value={document.scratchpad ?? ''}
                   onChange={updateScratchpad}
                   macros={document.macros}
@@ -2254,6 +2316,7 @@ export default function DocumentEditorView({
                 />
               </div>
               <div
+                ref={scratchpadPreviewRef}
                 style={{ zoom: `${zoomPercent}%` }}
                 className="min-h-0 overflow-y-auto bg-[#FAF9F6] p-6"
               >
@@ -2264,35 +2327,24 @@ export default function DocumentEditorView({
                   />
                 ) : (
                   <p className="text-xs text-[#8F8A80]">
-                    左ペインに入力すると、ここに数式・Markdown・Mermaid/SVG がリアルタイム表示されます。
+                    左ペインに入力すると、ここに数式・Markdown・図がリアルタイム表示されます。
                   </p>
                 )}
               </div>
             </div>
           </div>
         ) : focusMode === 'note' ? (
-          /* FOCUS VIEW B: Note-only Fullscreen Editor */
+          /* VIEW B: Full-width Note Editor (calm minimal bar; note switcher lives cleanly inside EvidencePanel) */
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F6]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-2 text-xs">
-              <div className="flex min-w-0 items-center gap-2">
-                <FileText className="h-4 w-4 shrink-0 text-[#2B4C7E]" />
-                <span className="font-editorial shrink-0 font-semibold text-[#1B1A18]">
-                  ノート集中モード
+            <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-5 py-1.5 text-xs">
+              <div className="flex min-w-0 items-center gap-2 text-[#6E6A63]">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-[#2B4C7E]" />
+                <span className="font-editorial truncate text-[#1B1A18]">
+                  {currentDeck.title || '無題の文書'}
                 </span>
-                {currentDeckNotes.length > 0 && (
-                  <select
-                    value={activeNodeContext?.node.id ?? ''}
-                    onChange={(e) => setSelectedNodeId(e.target.value || null)}
-                    aria-label="表示するノートを切替"
-                    className="max-w-[280px] truncate border border-[#CFC9BC] bg-[#FAF9F6] px-2 py-1 text-xs text-[#1B1A18] focus:border-[#1B1A18] focus:outline-none cursor-pointer"
-                  >
-                    {currentDeckNotes.map((item) => (
-                      <option key={item.node.id} value={item.node.id}>
-                        {item.node.title || '無題のノート'}（{item.sectionHeading}）
-                      </option>
-                    ))}
-                  </select>
-                )}
+                <span className="text-[11px] text-[#9E9990]">
+                  · ノート {currentDeckNotes.length} 件
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -2304,17 +2356,17 @@ export default function DocumentEditorView({
                       addChildNode(targetSec.id, targetClaim.id);
                     }
                   }}
-                  className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-white px-2.5 py-1 text-[11px] text-[#1B1A18] hover:border-[#1B1A18] cursor-pointer"
+                  className="inline-flex items-center gap-1 border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#1B1A18] hover:border-[#1B1A18] cursor-pointer"
                 >
                   <Plus className="h-3 w-3" />
-                  新規ノート
+                  新しいノート
                 </button>
                 <button
                   type="button"
                   onClick={() => setFocusMode('normal')}
-                  className="border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1 text-[11px] text-[#5C5850] hover:text-[#1B1A18] cursor-pointer"
+                  className="px-2 py-0.5 text-[11px] text-[#6E6A63] hover:text-[#1B1A18] cursor-pointer"
                 >
-                  構成へ戻る
+                  全体表示へ
                 </button>
               </div>
             </div>
@@ -2325,6 +2377,8 @@ export default function DocumentEditorView({
                   key={activeNodeContext.node.id}
                   claim={activeNodeContext.claim}
                   node={activeNodeContext.node}
+                  deckNotes={deckNoteLinks}
+                  onSelectNode={(id) => setSelectedNodeId(id)}
                   macros={document.macros}
                   editorSettings={editorSettings}
                   zoomPercent={zoomPercent}
@@ -2344,7 +2398,7 @@ export default function DocumentEditorView({
                       activeNodeContext.claim.id,
                       { keyFormula: formula }
                     );
-                    notify('ノートの数式を親主張の代表数式へ反映しました');
+                    notify('ノートの数式を見出し数式へ反映しました');
                   }}
                   onDeleteNode={() => {
                     deleteChild(
@@ -2359,7 +2413,7 @@ export default function DocumentEditorView({
               </div>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-xs text-[#6E6A63]">
-                <p>この構成にはまだノートがありません。</p>
+                <p>まだノートがありません。</p>
                 <button
                   type="button"
                   onClick={() => {
@@ -2372,7 +2426,7 @@ export default function DocumentEditorView({
                   className="inline-flex items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs text-[#FAF9F6] hover:bg-[#33312D] cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  最初のノートを作成して書き始める
+                  最初のノートを作成する
                 </button>
               </div>
             )}
@@ -2435,7 +2489,7 @@ export default function DocumentEditorView({
                   }`}
                 >
                   <StickyNote className="h-3 w-3 text-[#2B4C7E]" />
-                  <span>仮メモ</span>
+                  <span>メモ帳</span>
                   {document.scratchpad?.trim() && (
                     <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]" />
                   )}
@@ -2444,7 +2498,7 @@ export default function DocumentEditorView({
                 <button
                   type="button"
                   onClick={toggleAlwaysShowChildren}
-                  title="ON にするとホバーせずに子ノート名へ 1 クリックでアクセスできます"
+                  title="ON にすると各項目に紐づくノート一覧を常に表示します"
                   className={`inline-flex items-center gap-1.5 border px-2 py-0.5 transition cursor-pointer ${
                     alwaysShowChildren
                       ? 'border-[#2B4C7E] bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
@@ -2452,7 +2506,7 @@ export default function DocumentEditorView({
                   }`}
                 >
                   <Eye className="h-3 w-3" />
-                  <span>子ノート常時表示</span>
+                  <span>ノート一覧を表示</span>
                 </button>
               </div>
             </header>
@@ -2463,36 +2517,36 @@ export default function DocumentEditorView({
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#1B1A18]">
                     <StickyNote className="h-3.5 w-3.5 text-[#2B4C7E]" />
-                    仮メモ（勉強中の書き殴り・未整理メモ）
+                    メモ帳（書き留め・未整理メモ）
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={!document.scratchpad?.trim()}
                       onClick={promoteScratchpadToClaims}
-                      title="各行をそのまま末尾セクションの新しい主張として追加"
+                      title="各行をそのまま末尾セクションの新しい項目として追加"
                       className="border border-[#CFC9BC] bg-white px-2 py-0.5 text-[10.5px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
                     >
-                      各行を主張へ追加
+                      項目として追加
                     </button>
                     <button
                       type="button"
                       disabled={!document.scratchpad?.trim()}
                       onClick={promoteScratchpadToNote}
-                      title="全文を末尾の主張の新しいノートとして保存"
+                      title="全文を末尾の項目の新しいノートとして保存"
                       className="border border-[#CFC9BC] bg-white px-2 py-0.5 text-[10.5px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
                     >
-                      ノート化
+                      ノートに保存
                     </button>
                     <button
                       type="button"
                       disabled={!document.scratchpad?.trim()}
                       onClick={sendScratchpadToAgent}
-                      title="仮メモの内容を AI チャットへ渡して構成・ノートに整理"
+                      title="メモ帳の内容を AI チャットへ渡して構成・ノートに整理"
                       className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2 py-0.5 text-[10.5px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
                     >
                       <Bot className="h-3 w-3" />
-                      AIで整理
+                      AIでまとめる
                     </button>
                   </div>
                 </div>
@@ -2502,7 +2556,7 @@ export default function DocumentEditorView({
                   onChange={updateScratchpad}
                   macros={document.macros}
                   settings={editorSettings}
-                  placeholder="まずはここに式や気づきを雑に書き留めて、あとから「各行を主張へ追加」「ノート化」「AIで整理」で構造化できます（LaTeX \ 補完対応）"
+                  placeholder="まずはここに式や気づきを自由に書き留めて、あとから「項目として追加」「ノートに保存」「AIでまとめる」で整理できます（LaTeX \ 補完対応）"
                   className="bg-white px-2.5 py-2 text-xs leading-relaxed"
                 />
               </section>
@@ -2631,7 +2685,7 @@ export default function DocumentEditorView({
                       ))}
                     </div>
 
-                    {/* Add Topic Sentence */}
+                    {/* Add Claim */}
                     <div className="mt-2 pl-5">
                       <button
                         type="button"
@@ -2639,7 +2693,7 @@ export default function DocumentEditorView({
                         className="inline-flex items-center gap-1 py-1.5 text-xs text-[#8F8A80] transition hover:text-[#1B1A18] cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        トピックセンテンスを追加
+                        項目を追加
                       </button>
                     </div>
                   </section>
@@ -2678,6 +2732,8 @@ export default function DocumentEditorView({
                 key={activeNodeContext.node.id}
                 claim={activeNodeContext.claim}
                 node={activeNodeContext.node}
+                deckNotes={deckNoteLinks}
+                onSelectNode={(id) => setSelectedNodeId(id)}
                 macros={document.macros}
                 editorSettings={editorSettings}
                 zoomPercent={zoomPercent}
@@ -2697,7 +2753,7 @@ export default function DocumentEditorView({
                     activeNodeContext.claim.id,
                     { keyFormula: formula }
                   );
-                  notify('ノートの数式を親主張の代表数式へ反映しました');
+                  notify('ノートの数式を見出し数式へ反映しました');
                 }}
                 onDeleteNode={() => {
                   deleteChild(
