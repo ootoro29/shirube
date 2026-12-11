@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DeckItem, ShirubeDocument } from '@/types/shirube';
+import type { DeckItem, PaperReference, ShirubeDocument } from '@/types/shirube';
 import {
   DEMO_CALCULUS_ID,
   createDemoCalculusDocument,
@@ -49,6 +49,7 @@ import { generateWorkspaceId } from '@/lib/slug';
 import { cloneDeckWithFreshIds } from '@/lib/tree';
 import { SHIRUBE_SCHEMA_VERSION } from '@/lib/version';
 import LauncherView from './LauncherView';
+import CitationsModal from './CitationsModal';
 import DocumentEditorView from './DocumentEditorView';
 import type { LiveSyncState } from './AgentBridgeModal';
 import ExternalSyncModal from './ExternalSyncModal';
@@ -89,7 +90,12 @@ export default function ShirubeApp() {
   const [loading, setLoading] = useState(true);
   const [activeDoc, setActiveDoc] = useState<ShirubeDocument | null>(null);
   const [initialEditorMode, setInitialEditorMode] = useState<'normal' | 'scratchpad'>('normal');
-  const [initialOpenCitations, setInitialOpenCitations] = useState(false);
+  const [initialReferencePdf, setInitialReferencePdf] = useState<{
+    title: string;
+    url: string;
+    isObjectUrl?: boolean;
+  } | null>(null);
+  const [showLauncherPaperModal, setShowLauncherPaperModal] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
 
   // Linked local folder handle (File System Access API) for auto-save & bidirectional live sync
@@ -542,10 +548,41 @@ export default function ShirubeApp() {
     title: string,
     options?: { startMode?: 'normal' | 'scratchpad' | 'paper' }
   ) => {
-    const doc = createEmptyDocument(title);
     const startMode = options?.startMode ?? 'normal';
-    setInitialEditorMode(startMode === 'normal' ? 'normal' : 'scratchpad');
-    setInitialOpenCitations(startMode === 'paper');
+    // For paper start, open the paper/PDF picker BEFORE creating any document so
+    // failed fetches or cancels never leave empty junk documents in IndexedDB.
+    if (startMode === 'paper') {
+      setShowLauncherPaperModal(true);
+      return;
+    }
+    const doc = createEmptyDocument(title);
+    setInitialEditorMode(startMode === 'scratchpad' ? 'scratchpad' : 'normal');
+    setInitialReferencePdf(null);
+    setLinkedDirHandle(null);
+    setActiveDoc(doc);
+    setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
+    void saveDocument(doc).then(() => refreshDocuments());
+  };
+
+  const handleCreateDocumentFromPaper = (
+    refs: PaperReference[],
+    sidePdf?: { title: string; url: string; isObjectUrl?: boolean } | null
+  ) => {
+    const primary = refs[0];
+    const title = primary?.title || sidePdf?.title || '論文ノート';
+    const doc: ShirubeDocument = {
+      ...createEmptyDocument(title),
+      references: refs,
+      scratchpad: primary
+        ? `# ${primary.title}\n\n- 著者: ${primary.authors.join(', ') || '不明'}${primary.year ? ` (${primary.year})` : ''}\n- 引用キー: [@${primary.citeKey}]\n\n## 要点・メモ\n- `
+        : '',
+    };
+    const pdfToOpen =
+      sidePdf ??
+      (primary?.pdfUrl ? { title: primary.title, url: primary.pdfUrl, isObjectUrl: false } : null);
+    setShowLauncherPaperModal(false);
+    setInitialEditorMode('scratchpad');
+    setInitialReferencePdf(pdfToOpen);
     setLinkedDirHandle(null);
     setActiveDoc(doc);
     setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
@@ -705,7 +742,7 @@ export default function ShirubeApp() {
           document={activeDoc}
           allDocuments={documents}
           initialFocusMode={initialEditorMode}
-          initialOpenCitations={initialOpenCitations}
+          initialReferencePdf={initialReferencePdf}
           saveState={saveState}
           featureConfig={featureConfig}
           account={account}
@@ -744,7 +781,7 @@ export default function ShirubeApp() {
           onOpenSupportModal={() => setShowSupportModal(true)}
           onOpenDemo={(id) => {
             setInitialEditorMode('normal');
-            setInitialOpenCitations(false);
+            setInitialReferencePdf(null);
             void handleOpenDemo(id);
           }}
           onCreateDocument={(title, options) =>
@@ -752,7 +789,7 @@ export default function ShirubeApp() {
           }
           onOpenDocument={(doc) => {
             setInitialEditorMode('normal');
-            setInitialOpenCitations(false);
+            setInitialReferencePdf(null);
             handleUnlinkDirectory();
             setActiveDoc(doc);
           }}
@@ -762,6 +799,22 @@ export default function ShirubeApp() {
           onImportFile={handleImportFile}
           onImportDirectory={handleImportDirectory}
           onImportDataTransfer={handleImportDataTransfer}
+        />
+      )}
+
+      {showLauncherPaperModal && !activeDoc && (
+        <CitationsModal
+          references={[]}
+          onUpdateReferences={(refs) => {
+            if (refs.length > 0) {
+              handleCreateDocumentFromPaper(refs);
+            }
+          }}
+          onCreateReadingNote={(ref) => handleCreateDocumentFromPaper([ref])}
+          onOpenPdfSideBySide={(title, url, isObjectUrl) =>
+            handleCreateDocumentFromPaper([], { title, url, isObjectUrl })
+          }
+          onClose={() => setShowLauncherPaperModal(false)}
         />
       )}
 

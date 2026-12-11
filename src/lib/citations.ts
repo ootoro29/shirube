@@ -214,34 +214,15 @@ export function parseBibtexEntries(bibtexSource: string): PaperReference[] {
   return results;
 }
 
-/**
- * Fetches paper metadata from the public arXiv Atom API directly in the browser.
- */
-export async function fetchArxivReference(input: string): Promise<PaperReference> {
-  const arxivId = extractArxivId(input);
-  if (!arxivId) {
-    throw new Error('有効な arXiv ID または URL（例: 1706.03762 / https://arxiv.org/abs/...）を入力してください。');
-  }
-
-  const endpoint = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`;
-  const res = await fetch(endpoint);
-  if (!res.ok) {
-    throw new Error(`arXiv API の取得に失敗しました (HTTP ${res.status})`);
-  }
-
-  const xmlText = await res.text();
+function parseArxivAtomXml(xmlText: string, arxivId: string): PaperReference | null {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
   const entry = xmlDoc.querySelector('entry');
-  if (!entry) {
-    throw new Error(`arXiv:${arxivId} の論文情報が見つかりませんでした。`);
-  }
+  if (!entry) return null;
 
   const rawTitle = entry.querySelector('title')?.textContent ?? '';
   const title = rawTitle.replace(/\s+/g, ' ').trim();
-  if (!title || /^Error$/i.test(title)) {
-    throw new Error(`arXiv:${arxivId} の論文情報が見つかりませんでした。`);
-  }
+  if (!title || /^Error$/i.test(title)) return null;
 
   const authors = Array.from(entry.querySelectorAll('author > name'))
     .map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim())
@@ -256,9 +237,6 @@ export async function fetchArxivReference(input: string): Promise<PaperReference
   const journalRef = entry.querySelector('journal_ref')?.textContent?.trim() || undefined;
 
   const citeKey = buildCiteKey(authors, year, title);
-  const absUrl = `https://arxiv.org/abs/${arxivId}`;
-  const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
-
   const ref: PaperReference = {
     id: makeId('ref'),
     citeKey,
@@ -268,14 +246,167 @@ export async function fetchArxivReference(input: string): Promise<PaperReference
     venue: journalRef || `arXiv:${arxivId}`,
     arxivId,
     doi,
-    url: absUrl,
-    pdfUrl,
+    url: `https://arxiv.org/abs/${arxivId}`,
+    pdfUrl: `https://arxiv.org/pdf/${arxivId}.pdf`,
     abstract: abstract || undefined,
     bibtex: '',
     addedAt: new Date().toISOString(),
   };
   ref.bibtex = serializeReferenceToBibtex(ref);
   return ref;
+}
+
+function reconstructOpenAlexAbstract(
+  invertedIndex: Record<string, number[]> | null | undefined
+): string | undefined {
+  if (!invertedIndex || typeof invertedIndex !== 'object') return undefined;
+  const pairs: Array<[number, string]> = [];
+  for (const [word, positions] of Object.entries(invertedIndex)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      pairs.push([pos, word]);
+    }
+  }
+  if (pairs.length === 0) return undefined;
+  pairs.sort((a, b) => a[0] - b[0]);
+  return pairs.map((p) => p[1]).join(' ').trim();
+}
+
+/**
+ * Fetches paper metadata for an arXiv ID/URL using a CORS-safe cascade:
+ * 1. Local Shirube Bridge (`/api/arxiv?id=...`) when available (official arXiv Atom XML, 0 CORS)
+ * 2. OpenAlex API (CORS `*`, works on static Web deployments like Cloudflare Pages)
+ * 3. Semantic Scholar Graph API (CORS `*`, secondary Web fallback)
+ */
+export async function fetchArxivReference(
+  input: string,
+  options?: { bridgeUrl?: string }
+): Promise<PaperReference> {
+  const arxivId = extractArxivId(input);
+  if (!arxivId) {
+    throw new Error(
+      '有効な arXiv ID または URL（例: 1706.03762 / https://arxiv.org/abs/...）を入力してください。'
+    );
+  }
+
+  // 1. Try local bridge proxy first (fast & official arXiv XML without browser CORS block)
+  const bridgeBase = (options?.bridgeUrl || 'http://localhost:3001').replace(/\/+$/, '');
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(
+        `${bridgeBase}/api/arxiv?id=${encodeURIComponent(arxivId)}`,
+        { signal: controller.signal }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { ok?: boolean; xml?: string };
+        if (data.ok && data.xml) {
+          const parsed = parseArxivAtomXml(data.xml, arxivId);
+          if (parsed) return parsed;
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Bridge not running or unreachable -> continue to CORS-enabled public APIs
+  }
+
+  // 2. Try OpenAlex API (CORS-enabled, works directly from static Web builds)
+  try {
+    const oaRes = await fetch(
+      `https://api.openalex.org/works/https://doi.org/10.48550/arXiv.${encodeURIComponent(arxivId)}`
+    );
+    if (oaRes.ok) {
+      const data = (await oaRes.json()) as {
+        title?: string;
+        publication_year?: number;
+        authorships?: Array<{ author?: { display_name?: string } }>;
+        primary_location?: { source?: { display_name?: string } };
+        abstract_inverted_index?: Record<string, number[]>;
+        doi?: string;
+      };
+      if (data.title) {
+        const title = data.title.replace(/\s+/g, ' ').trim();
+        const authors = (data.authorships ?? [])
+          .map((a) => a.author?.display_name?.trim() || '')
+          .filter(Boolean);
+        const year = data.publication_year ? String(data.publication_year) : '';
+        const venue = data.primary_location?.source?.display_name || `arXiv:${arxivId}`;
+        const doi = data.doi ? data.doi.replace(/^https?:\/\/doi\.org\//i, '') : undefined;
+        const abstract = reconstructOpenAlexAbstract(data.abstract_inverted_index);
+        const ref: PaperReference = {
+          id: makeId('ref'),
+          citeKey: buildCiteKey(authors, year, title),
+          title,
+          authors,
+          year,
+          venue,
+          arxivId,
+          doi,
+          url: `https://arxiv.org/abs/${arxivId}`,
+          pdfUrl: `https://arxiv.org/pdf/${arxivId}.pdf`,
+          abstract,
+          bibtex: '',
+          addedAt: new Date().toISOString(),
+        };
+        ref.bibtex = serializeReferenceToBibtex(ref);
+        return ref;
+      }
+    }
+  } catch {
+    // Fallback to Semantic Scholar
+  }
+
+  // 3. Try Semantic Scholar Graph API (CORS-enabled)
+  try {
+    const s2Res = await fetch(
+      `https://api.semanticscholar.org/graph/v1/paper/ARXIV:${encodeURIComponent(
+        arxivId
+      )}?fields=title,authors,year,venue,abstract,externalIds`
+    );
+    if (s2Res.ok) {
+      const data = (await s2Res.json()) as {
+        title?: string;
+        year?: number;
+        venue?: string;
+        abstract?: string;
+        authors?: Array<{ name?: string }>;
+        externalIds?: { DOI?: string };
+      };
+      if (data.title) {
+        const title = data.title.replace(/\s+/g, ' ').trim();
+        const authors = (data.authors ?? [])
+          .map((a) => a.name?.trim() || '')
+          .filter(Boolean);
+        const year = data.year ? String(data.year) : '';
+        const ref: PaperReference = {
+          id: makeId('ref'),
+          citeKey: buildCiteKey(authors, year, title),
+          title,
+          authors,
+          year,
+          venue: data.venue || `arXiv:${arxivId}`,
+          arxivId,
+          doi: data.externalIds?.DOI,
+          url: `https://arxiv.org/abs/${arxivId}`,
+          pdfUrl: `https://arxiv.org/pdf/${arxivId}.pdf`,
+          abstract: data.abstract?.trim() || undefined,
+          bibtex: '',
+          addedAt: new Date().toISOString(),
+        };
+        ref.bibtex = serializeReferenceToBibtex(ref);
+        return ref;
+      }
+    }
+  } catch {
+    // Fall through to clean user-facing error
+  }
+
+  throw new Error(
+    `arXiv:${arxivId} の書誌情報を取得できませんでした。ネットワーク接続を確認するか、「BibTeX 貼り付け」タブをご利用ください。`
+  );
 }
 
 /**

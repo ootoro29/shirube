@@ -768,6 +768,43 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
       return;
     }
 
+    if (req.method === 'GET' && urlPath === '/api/arxiv') {
+      try {
+        const parsedUrl = new URL(req.url || '/', `http://localhost:${port}`);
+        const id = (parsedUrl.searchParams.get('id') || '').trim();
+        if (!id || !/^([a-z\-]+\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?$/i.test(id)) {
+          sendJson(res, 400, { ok: false, error: '無効な arXiv ID です。' }, origin);
+          return;
+        }
+        const arxivRes = await fetch(
+          `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`,
+          { headers: { 'User-Agent': 'Shirube/0.20 (local bridge)' } }
+        );
+        if (!arxivRes.ok) {
+          sendJson(
+            res,
+            arxivRes.status,
+            { ok: false, error: `arXiv API エラー (HTTP ${arxivRes.status})` },
+            origin
+          );
+          return;
+        }
+        const xml = await arxivRes.text();
+        sendJson(res, 200, { ok: true, id, xml }, origin);
+      } catch (err) {
+        sendJson(
+          res,
+          502,
+          {
+            ok: false,
+            error: err instanceof Error ? err.message : 'arXiv への接続に失敗しました。',
+          },
+          origin
+        );
+      }
+      return;
+    }
+
     if (req.method === 'POST' && (urlPath === '/api/chat' || urlPath === '/api/chat-stream')) {
       const isStream = urlPath === '/api/chat-stream';
       if (token) {
