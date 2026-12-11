@@ -17,6 +17,7 @@ import {
   resolveWikilinkTarget,
 } from '@/lib/wikilinks';
 import { formatKey } from '@/lib/editorSettings';
+import { renderMarkdownToHtml } from '@/lib/markdown';
 
 function makeSampleDoc(): ShirubeDocument {
   return {
@@ -197,4 +198,21 @@ test('formatKey outputs Windows-first and Mac shortcut labels accurately', () =>
   assert.equal(formatKey({ alt: true, key: '←' }, 'windows'), 'Alt+←');
   assert.equal(formatKey({ mod: true, key: 'K' }, 'mac'), '⌘K');
   assert.equal(formatKey({ alt: true, key: '←' }, 'mac'), '⌥←');
+});
+
+test('renderMarkdownToHtml renders inline math containing | and \\| inside GFM tables without splitting cells', () => {
+  const md = [
+    '| 課題 | 手法 |',
+    '| :--- | :--- |',
+    '| 重要な経験が埋もれる | TD 誤差 $|\\delta|$ に応じて優先サンプリング |',
+    '| 行動非依存の学習効率 | $Q(s, a) = V(s) + \\bigl(A(s, a) - \\frac{1}{|\\mathcal{A}|}\\sum_{a\'} A(s, a\')\\bigr)$ |',
+    '| ノルム正則化 | $\\|\\theta\\|_2^2$ を追加 |',
+  ].join('\n');
+
+  const html = renderMarkdownToHtml(md, {});
+  assert.ok(!html.includes('katex-error'), 'should have 0 KaTeX errors');
+  assert.ok(!html.includes('TD 誤差 $</td>'), 'must not truncate math at | inside table cell');
+  assert.ok(!html.includes('\\frac{1}{</td>'), 'must not truncate fraction with |\\mathcal{A}|');
+  assert.ok(html.includes('katex'), 'should render KaTeX spans inside table cells');
+  assert.ok(html.includes('優先サンプリング'), 'text after $|\\delta|$ must stay in the same cell');
 });
