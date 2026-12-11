@@ -14,7 +14,7 @@
  *   node scripts/agent-bridge.mjs [--port 3001] [--token <secret>]
  */
 import http from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -571,7 +571,7 @@ export default function ShirubeApp() {
       ...createEmptyDocument(title),
       references: refs,
       scratchpad: primary
-        ? `# ${primary.title}\n\n- 著者: ${primary.authors.join(', ') || '不明'}${primary.year ? ` (${primary.year})` : ''}\n- 引用キー: [@${primary.citeKey}]\n\n## 要点・メモ\n- `
+        ? `<!-- ${primary.title} | ${primary.authors.join(', ') || '不明'}${primary.year ? ` (${primary.year})` : ''} | [@${primary.citeKey}] -->\n`
         : '',
     };
     const pdfToOpen: ReferencePdfTarget | null =

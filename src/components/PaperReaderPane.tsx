@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { extractArxivId } from '@/lib/citations';
-import { renderInlineMathText } from '@/lib/markdown';
+import { renderInlineMathText, renderMarkdownToHtml } from '@/lib/markdown';
 import {
   buildPaperMarkdown,
   convertPdfToStructuredPaper,
@@ -58,6 +58,7 @@ export default function PaperReaderPane({
   const [error, setError] = useState<string | null>(null);
   const [skeletonOnly, setSkeletonOnly] = useState(true);
   const [expandedParaIds, setExpandedParaIds] = useState<Record<string, boolean>>({});
+  const [showToc, setShowToc] = useState(false);
   const [pasteText, setPasteText] = useState('');
 
   // Auto-load arXiv HTML (falling back to PDF->MD) when opening an arXiv paper
@@ -147,16 +148,113 @@ export default function PaperReaderPane({
   };
 
   const renderParagraphCard = (p: PaperParagraph, idxLabel?: string) => {
+    const kind = p.kind || 'paragraph';
+
+    // Display Equation Block
+    if (kind === 'equation' && p.mathLatex) {
+      const eqHtml = renderMarkdownToHtml(`$$\n${p.mathLatex}\n$$`, macros);
+      return (
+        <div
+          key={p.id}
+          className="group border border-[#E6E2D8] border-l-2 border-l-[#2B4C7E] bg-[#FAF9F6] px-3 py-2 transition hover:bg-white"
+        >
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-medium text-[#2B4C7E]">
+              {p.label ? `式 ${p.label}` : '数式'}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onAppendToMemo(
+                  formatParagraphForMemo(p, false),
+                  '独立数式をメモ帳へ追加しました'
+                )
+              }
+              title="この数式を $$ ... $$ としてメモ帳へ送る"
+              className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-85 transition hover:border-[#2B4C7E] hover:opacity-100 cursor-pointer"
+            >
+              <Plus className="h-2.5 w-2.5" />
+              $$ メモへ
+            </button>
+          </div>
+          <div
+            className="overflow-x-auto text-[12px] text-[#1B1A18]"
+            dangerouslySetInnerHTML={{ __html: eqHtml }}
+          />
+        </div>
+      );
+    }
+
+    // Proof Block (collapsed by default in skeleton mode)
+    if (kind === 'proof') {
+      const isExpanded = !skeletonOnly || Boolean(expandedParaIds[p.id]);
+      const fullHtml = renderInlineMathText(p.fullText, macros);
+      return (
+        <div
+          key={p.id}
+          className="border border-dashed border-[#CFC9BC] bg-[#FAF9F6]/70 px-3 py-1.5 text-[11.5px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => togglePara(p.id)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[#5C5850] hover:text-[#1B1A18] cursor-pointer"
+            >
+              {isExpanded ? (
+                <ChevronDown className="h-3 w-3 shrink-0 text-[#2B4C7E]" />
+              ) : (
+                <ChevronRight className="h-3 w-3 shrink-0 text-[#8F8A80]" />
+              )}
+              <span className="font-mono text-[10.5px] font-medium text-[#6E6A63]">
+                {p.label || 'Proof'}
+              </span>
+              {!isExpanded && (
+                <span className="truncate text-[10.5px] text-[#8F8A80]">
+                  （クリックで証明を展開）
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onAppendToMemo(
+                  formatParagraphForMemo(p, true),
+                  '証明をメモ帳へ追加しました'
+                )
+              }
+              className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-80 transition hover:border-[#2B4C7E] hover:opacity-100 cursor-pointer"
+            >
+              <Plus className="h-2.5 w-2.5" />
+              メモへ
+            </button>
+          </div>
+          {isExpanded && (
+            <div
+              className="mt-1.5 border-t border-[#E6E2D8] pt-1.5 leading-relaxed text-[#4A4740]"
+              dangerouslySetInnerHTML={{ __html: fullHtml }}
+            />
+          )}
+        </div>
+      );
+    }
+
     const isExpanded = !skeletonOnly || Boolean(expandedParaIds[p.id]);
     const topicHtml = renderInlineMathText(p.topicSentence, macros);
     const supportHtml = p.supportingText
       ? renderInlineMathText(p.supportingText, macros)
       : '';
 
+    const cardBorderClass =
+      kind === 'theorem'
+        ? 'border border-[#2B4C7E]/30 border-l-3 border-l-[#2B4C7E] bg-[#F5F8FC]'
+        : kind === 'figure'
+          ? 'border border-[#E6E2D8] bg-[#FAF9F6]'
+          : 'border-l-2 border-[#CFC9BC] bg-white hover:border-[#2B4C7E]';
+
     return (
       <div
         key={p.id}
-        className="group border-l-2 border-[#CFC9BC] bg-white py-2.5 pl-3 pr-2.5 transition hover:border-[#2B4C7E]"
+        className={`group py-2.5 pl-3 pr-2.5 transition ${cardBorderClass}`}
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -174,13 +272,27 @@ export default function PaperReaderPane({
               <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#CFC9BC]" />
             )}
             <div className="min-w-0 flex-1">
-              {idxLabel && (
-                <span className="mr-1.5 font-mono text-[10px] text-[#8F8A80]">
-                  {idxLabel}
+              {p.label ? (
+                <span
+                  className={`mr-1.5 inline-block px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                    kind === 'theorem'
+                      ? 'bg-[#2B4C7E] text-white'
+                      : 'border border-[#CFC9BC] bg-white text-[#5C5850]'
+                  }`}
+                >
+                  {p.label}
                 </span>
+              ) : (
+                idxLabel && (
+                  <span className="mr-1.5 font-mono text-[10px] text-[#8F8A80]">
+                    {idxLabel}
+                  </span>
+                )
               )}
               <span
-                className="font-editorial text-[12.5px] font-medium leading-relaxed text-[#1B1A18]"
+                className={`font-editorial leading-relaxed text-[#1B1A18] ${
+                  kind === 'figure' ? 'text-[11.5px] text-[#5C5850]' : 'text-[12.5px] font-medium'
+                }`}
                 dangerouslySetInnerHTML={{ __html: topicHtml }}
               />
             </div>
@@ -191,10 +303,12 @@ export default function PaperReaderPane({
             onClick={() =>
               onAppendToMemo(
                 formatParagraphForMemo(p, true),
-                '段落の主張と根拠をメモ帳へ追加しました'
+                kind === 'theorem'
+                  ? '定理・定義をメモ帳へ追加しました'
+                  : '段落の主張と根拠をメモ帳へ追加しました'
               )
             }
-            title="この段落のトピックセンテンス（##）と根拠をメモ帳へ送る"
+            title="このブロックの主張と根拠をメモ帳へ送る"
             className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-80 transition hover:border-[#2B4C7E] hover:bg-white hover:opacity-100 cursor-pointer"
           >
             <Plus className="h-2.5 w-2.5" />
@@ -215,7 +329,7 @@ export default function PaperReaderPane({
   return (
     <aside
       aria-label="参照PDFリーダー"
-      className="flex h-[46%] w-full shrink-0 flex-col border-b border-[#CFC9BC] bg-[#FAF9F6] lg:h-full lg:w-[46%] lg:border-b-0 lg:border-r"
+      className="flex h-[40%] max-h-[340px] w-full shrink-0 flex-col border-b border-[#CFC9BC] bg-[#FAF9F6] lg:h-full lg:max-h-none lg:w-[42%] lg:border-b-0 lg:border-r"
     >
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-3 py-1.5 text-[11px]">
@@ -309,14 +423,26 @@ export default function PaperReaderPane({
                 {skeletonOnly ? '骨格モード（第1文のみ）' : '全文展開中'}
               </button>
               {paper && (
-                <span className="text-[10px] text-[#8F8A80]">
-                  {paper.sourceKind === 'arxiv-html'
-                    ? 'arXiv HTML'
-                    : paper.sourceKind === 'pdf'
-                      ? 'PDF 抽出'
-                      : 'テキスト解析'}{' '}
-                  · {paper.sections.length} 節
-                </span>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowToc((v) => !v)}
+                    className={`border px-2 py-0.5 text-[10.5px] transition cursor-pointer ${
+                      showToc
+                        ? 'border-[#1B1A18] bg-[#1B1A18] text-white'
+                        : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18]'
+                    }`}
+                  >
+                    目次 ({paper.sections.length})
+                  </button>
+                  <span className="text-[10px] text-[#8F8A80]">
+                    {paper.sourceKind === 'arxiv-html'
+                      ? 'arXiv HTML'
+                      : paper.sourceKind === 'pdf'
+                        ? 'PDF 抽出'
+                        : 'テキスト解析'}
+                  </span>
+                </>
               )}
             </div>
 
@@ -339,6 +465,37 @@ export default function PaperReaderPane({
             )}
           </div>
 
+          {showToc && paper && (
+            <div className="max-h-44 overflow-y-auto border-b border-[#E6E2D8] bg-white px-3 py-2 text-[11px]">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8F8A80]">
+                セクション目次（クリックで移動）
+              </div>
+              <div className="space-y-0.5">
+                {paper.sections.map((sec) => {
+                  const lvl = sec.level || 1;
+                  const indent =
+                    lvl >= 4 ? 'pl-6' : lvl === 3 ? 'pl-4' : lvl === 2 ? 'pl-2' : '';
+                  return (
+                    <button
+                      key={`toc-${sec.id}`}
+                      type="button"
+                      onClick={() => {
+                        document
+                          .getElementById(`paper-sec-${sec.id}`)
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        setShowToc(false);
+                      }}
+                      className={`block w-full truncate py-0.5 text-left text-[#4A4740] hover:text-[#2B4C7E] cursor-pointer ${indent}`}
+                      dangerouslySetInnerHTML={{
+                        __html: renderInlineMathText(sec.heading, macros),
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex-1 overflow-y-auto p-3.5">
             {loading ? (
               <div className="flex h-40 items-center justify-center gap-2 text-xs text-[#6E6A63]">
@@ -356,35 +513,54 @@ export default function PaperReaderPane({
                   </section>
                 )}
 
-                {paper.sections.map((sec, sIdx) => (
-                  <section key={sec.id} className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] pb-1">
-                      <h3 className="font-editorial text-xs font-semibold text-[#1B1A18]">
-                        <span className="mr-1.5 font-mono text-[10px] text-[#2B4C7E]">
-                          {String(sIdx + 1).padStart(2, '0')}
-                        </span>
-                        {sec.heading}
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAppendToMemo(
-                            `# ${sec.heading}`,
-                            `セクション見出し「${sec.heading}」をメモ帳へ追加しました`
-                          )
-                        }
-                        className="shrink-0 text-[10px] text-[#2B4C7E] hover:underline cursor-pointer"
-                      >
-                        + # 節をメモへ
-                      </button>
-                    </div>
-                    <div className="space-y-2">
-                      {sec.paragraphs.map((p, pIdx) =>
-                        renderParagraphCard(p, `P${pIdx + 1}`)
-                      )}
-                    </div>
-                  </section>
-                ))}
+                {paper.sections.map((sec, sIdx) => {
+                  const lvl = sec.level || 1;
+                  const indentClass =
+                    lvl >= 4 ? 'pl-4' : lvl === 3 ? 'pl-2.5' : lvl === 2 ? 'pl-1' : '';
+                  const headingClass =
+                    lvl === 1
+                      ? 'text-[13px] font-semibold text-[#1B1A18]'
+                      : lvl === 2
+                        ? 'text-[12px] font-semibold text-[#2E2D2A]'
+                        : 'text-[11.5px] font-medium text-[#4A4740]';
+                  return (
+                    <section
+                      key={sec.id}
+                      id={`paper-sec-${sec.id}`}
+                      className={`space-y-2 ${indentClass}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] pb-1">
+                        <h3 className={`font-editorial ${headingClass}`}>
+                          <span className="mr-1.5 font-mono text-[10px] text-[#2B4C7E]">
+                            {String(sIdx + 1).padStart(2, '0')}
+                          </span>
+                          <span
+                            dangerouslySetInnerHTML={{
+                              __html: renderInlineMathText(sec.heading, macros),
+                            }}
+                          />
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAppendToMemo(
+                              `# ${sec.heading}`,
+                              `セクション見出し「${sec.heading}」をメモ帳へ追加しました`
+                            )
+                          }
+                          className="shrink-0 text-[10px] text-[#2B4C7E] hover:underline cursor-pointer"
+                        >
+                          + # 節をメモへ
+                        </button>
+                      </div>
+                      <div className="space-y-2">
+                        {sec.paragraphs.map((p, pIdx) =>
+                          renderParagraphCard(p, `P${pIdx + 1}`)
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
             ) : (
               <div className="space-y-3 border border-[#E6E2D8] bg-white p-4 text-xs text-[#5C5850]">
