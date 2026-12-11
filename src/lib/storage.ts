@@ -11,101 +11,86 @@ export interface DirectoryBindingRecord {
   updatedAt: string;
 }
 
-interface ShirubeTreeDB extends DBSchema {
+interface ShirubeDocsDB extends DBSchema {
   documents: {
     key: string;
     value: ShirubeDocument;
     indexes: { 'by-updated': string };
   };
+}
+
+interface ShirubeBindingsDB extends DBSchema {
   dir_bindings: {
     key: string;
     value: DirectoryBindingRecord;
   };
 }
 
-const DB_NAME = 'shirube-trees-db';
-const DB_VERSION = 2;
+const DOCS_DB_NAME = 'shirube-trees-db';
+const BINDINGS_DB_NAME = 'shirube-dir-bindings-db';
 
-let dbPromise: Promise<IDBPDatabase<ShirubeTreeDB>> | null = null;
+let docsDbPromise: Promise<IDBPDatabase<ShirubeDocsDB>> | null = null;
+let bindingsDbPromise: Promise<IDBPDatabase<ShirubeBindingsDB>> | null = null;
 
-function openShirubeDb(): Promise<IDBPDatabase<ShirubeTreeDB>> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-
-    const fallbackToCurrentVersion = () => {
-      if (settled) return;
-      settled = true;
-      // Open at the currently active version (e.g. v1) without triggering a blocked upgrade
-      openDB<ShirubeTreeDB>(DB_NAME, undefined, {
-        blocking(_cur, _next, event) {
-          (event.target as IDBDatabase | null)?.close();
-          dbPromise = null;
-        },
-        terminated() {
-          dbPromise = null;
-        },
-      })
-        .then(resolve)
-        .catch(reject);
-    };
-
-    // If another tab holds DB v1 open without a blocking() handler, don't hang forever
-    const blockedTimer = setTimeout(fallbackToCurrentVersion, 1200);
-
-    openDB<ShirubeTreeDB>(DB_NAME, DB_VERSION, {
+/**
+ * Opens `shirube-trees-db` WITHOUT specifying a higher version number.
+ * - New browsers: creates v1 and initializes the `documents` store.
+ * - Existing v1 browsers (even with old tabs open): opens v1 immediately with ZERO versionchange blocking.
+ * - Existing v2 browsers: opens v2 immediately with ZERO VersionError.
+ */
+function getDocsDb(): Promise<IDBPDatabase<ShirubeDocsDB>> {
+  if (!docsDbPromise) {
+    docsDbPromise = openDB<ShirubeDocsDB>(DOCS_DB_NAME, undefined, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('documents')) {
           const store = db.createObjectStore('documents', { keyPath: 'id' });
           store.createIndex('by-updated', 'updatedAt');
         }
+      },
+      blocking(_cur, _next, event) {
+        (event.target as IDBDatabase | null)?.close();
+        docsDbPromise = null;
+      },
+      terminated() {
+        docsDbPromise = null;
+      },
+    }).catch((err) => {
+      docsDbPromise = null;
+      throw err;
+    });
+  }
+  return docsDbPromise;
+}
+
+/**
+ * Dedicated DB for per-document directory handles so it never triggers a version
+ * upgrade on `shirube-trees-db`.
+ */
+function getBindingsDb(): Promise<IDBPDatabase<ShirubeBindingsDB>> {
+  if (!bindingsDbPromise) {
+    bindingsDbPromise = openDB<ShirubeBindingsDB>(BINDINGS_DB_NAME, 1, {
+      upgrade(db) {
         if (!db.objectStoreNames.contains('dir_bindings')) {
           db.createObjectStore('dir_bindings', { keyPath: 'docId' });
         }
       },
-      blocked() {
-        clearTimeout(blockedTimer);
-        fallbackToCurrentVersion();
-      },
       blocking(_cur, _next, event) {
         (event.target as IDBDatabase | null)?.close();
-        dbPromise = null;
+        bindingsDbPromise = null;
       },
       terminated() {
-        dbPromise = null;
+        bindingsDbPromise = null;
       },
-    })
-      .then((db) => {
-        clearTimeout(blockedTimer);
-        if (!settled) {
-          settled = true;
-          resolve(db);
-        } else {
-          db.close();
-        }
-      })
-      .catch((err) => {
-        clearTimeout(blockedTimer);
-        if (!settled) {
-          fallbackToCurrentVersion();
-        } else {
-          reject(err);
-        }
-      });
-  });
-}
-
-function getDb(): Promise<IDBPDatabase<ShirubeTreeDB>> {
-  if (!dbPromise) {
-    dbPromise = openShirubeDb().catch((err) => {
-      dbPromise = null;
+    }).catch((err) => {
+      bindingsDbPromise = null;
       throw err;
     });
   }
-  return dbPromise;
+  return bindingsDbPromise;
 }
 
 export async function listDocuments(): Promise<ShirubeDocument[]> {
-  const db = await getDb();
+  const db = await getDocsDb();
   if (!db.objectStoreNames.contains('documents')) return [];
   const all = await db.getAll('documents');
   return all
@@ -114,32 +99,37 @@ export async function listDocuments(): Promise<ShirubeDocument[]> {
 }
 
 export async function getDocument(id: string): Promise<ShirubeDocument | undefined> {
-  const db = await getDb();
+  const db = await getDocsDb();
   if (!db.objectStoreNames.contains('documents')) return undefined;
   const found = await db.get('documents', id);
   return found ? migrateDocument(found) : undefined;
 }
 
 export async function saveDocument(doc: ShirubeDocument): Promise<void> {
-  const db = await getDb();
+  const db = await getDocsDb();
   if (!db.objectStoreNames.contains('documents')) return;
   await db.put('documents', migrateDocument(doc));
 }
 
 export async function deleteDocument(id: string): Promise<void> {
-  const db = await getDb();
+  const db = await getDocsDb();
   if (db.objectStoreNames.contains('documents')) {
     await db.delete('documents', id);
   }
-  if (db.objectStoreNames.contains('dir_bindings')) {
-    await db.delete('dir_bindings', id).catch(() => {});
+  try {
+    const bdb = await getBindingsDb();
+    if (bdb.objectStoreNames.contains('dir_bindings')) {
+      await bdb.delete('dir_bindings', id);
+    }
+  } catch {
+    // ignore
   }
 }
 
 export async function saveDirectoryBinding(
   record: DirectoryBindingRecord
 ): Promise<void> {
-  const db = await getDb();
+  const db = await getBindingsDb();
   if (!db.objectStoreNames.contains('dir_bindings')) return;
   await db.put('dir_bindings', record);
 }
@@ -147,7 +137,7 @@ export async function saveDirectoryBinding(
 export async function getDirectoryBinding(
   docId: string
 ): Promise<DirectoryBindingRecord | undefined> {
-  const db = await getDb();
+  const db = await getBindingsDb();
   if (!db.objectStoreNames.contains('dir_bindings')) return undefined;
   return db.get('dir_bindings', docId);
 }
@@ -155,7 +145,7 @@ export async function getDirectoryBinding(
 export async function listDirectoryBindings(): Promise<
   Record<string, DirectoryBindingRecord>
 > {
-  const db = await getDb();
+  const db = await getBindingsDb();
   if (!db.objectStoreNames.contains('dir_bindings')) return {};
   const all = await db.getAll('dir_bindings');
   const map: Record<string, DirectoryBindingRecord> = {};
@@ -166,7 +156,7 @@ export async function listDirectoryBindings(): Promise<
 }
 
 export async function deleteDirectoryBinding(docId: string): Promise<void> {
-  const db = await getDb();
+  const db = await getBindingsDb();
   if (!db.objectStoreNames.contains('dir_bindings')) return;
   await db.delete('dir_bindings', docId);
 }

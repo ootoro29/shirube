@@ -125,10 +125,19 @@ export default function ShirubeApp() {
   activeDocRef.current = activeDoc;
 
   const refreshDocuments = useCallback(async () => {
+    const withTimeout = <T,>(promise: Promise<T>, fallback: T, ms = 2500): Promise<T> =>
+      Promise.race([
+        promise.catch(() => fallback),
+        new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+      ]);
+
     try {
       const [list, bindings] = await Promise.all([
-        listDocuments(),
-        listDirectoryBindings().catch(() => ({} as Record<string, DirectoryBindingRecord>)),
+        withTimeout(listDocuments(), [] as ShirubeDocument[]),
+        withTimeout(
+          listDirectoryBindings(),
+          {} as Record<string, DirectoryBindingRecord>
+        ),
       ]);
       setDocuments(list);
       setDirBindings(bindings);
