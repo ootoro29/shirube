@@ -595,26 +595,45 @@ function startStaticOutServer(outDir, port) {
         } else {
           filePath = path.join(outDir, '404.html');
           if (!fs.existsSync(filePath)) {
-            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.writeHead(404, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Content-Length': 9,
+            });
             res.end('Not Found');
             return;
           }
         }
       }
 
+      const stat = fs.statSync(filePath);
       const ext = path.extname(filePath).toLowerCase();
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
       const status = filePath.endsWith('404.html') ? 404 : 200;
       res.writeHead(status, {
         'Content-Type': contentType,
-        'Cache-Control': ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=3600',
+        'Content-Length': stat.size,
+        'Cache-Control':
+          ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=3600',
       });
-      fs.createReadStream(filePath).pipe(res);
+
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(500);
+        }
+        res.end();
+      });
+      stream.pipe(res);
     });
 
     server.on('error', reject);
-    // Dual-stack bind (IPv4 + IPv6) so Windows browsers on WSL2 work reliably via localhost
-    server.listen(Number(port), () => resolve(server));
+    // Bind explicitly to IPv4 0.0.0.0 so WSL2 localhostForwarding forwards Windows localhost reliably
+    server.listen(Number(port), '0.0.0.0', () => resolve(server));
   });
 }
 

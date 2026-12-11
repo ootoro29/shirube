@@ -549,9 +549,8 @@ export function startBridgeServer({ port = 3001, token = '' } = {}) {
     sendJson(res, 404, { ok: false, error: 'Not Found' }, origin);
   });
 
-  // Listen on dual-stack (IPv4 + IPv6) so Windows browsers on WSL2 can reach both
-  // http://localhost:3001 (::1) and http://127.0.0.1:3001 seamlessly.
-  server.listen(port, () => {
+  // Bind explicitly to IPv4 0.0.0.0 so WSL2 localhostForwarding forwards Windows localhost reliably
+  server.listen(port, '0.0.0.0', () => {
     const detected = detectAgents()
       .filter((a) => a.installed)
       .map((a) => (a.defaultModel ? `${a.name} (${a.defaultModel})` : a.name));
