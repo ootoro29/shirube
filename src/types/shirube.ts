@@ -66,6 +66,8 @@ export interface ShirubeDocument {
   isDemo: boolean;
   /** ランチャーで上部に固定表示するピン留めフラグ */
   pinned?: boolean;
+  /** 勉強中に雑に書き留めて後で主張・ノートへ昇格できる仮メモ（スクラッチパッド） */
+  scratchpad?: string;
   updatedAt: string;
   macros: Record<string, string>;
   /** ルートは必ず Deck */

@@ -13,11 +13,13 @@ import {
   ChevronRight,
   Cloud,
   Download,
+  Eye,
   FileArchive,
   FileText,
   Folder,
   FolderPlus,
   GitBranch,
+  GripVertical,
   ImagePlus,
   Minus,
   MoreHorizontal,
@@ -30,6 +32,7 @@ import {
   Share2,
   Sigma,
   SlidersHorizontal,
+  StickyNote,
   Trash2,
   Undo2,
 } from 'lucide-react';
@@ -166,15 +169,21 @@ function SectionInsertDivider({
 }
 
 interface ClaimRowProps {
+  sectionId: string;
+  allSections: Array<{ id: string; heading: string }>;
   claim: ClaimItem;
   index: number;
   total: number;
   selectedNodeId: string | null;
+  alwaysShowChildren: boolean;
   macros: Record<string, string>;
   editorSettings: EditorSettings;
   onUpdate: (patch: Partial<ClaimItem>) => void;
   onInsertAfter: () => void;
   onMove: (dir: -1 | 1) => void;
+  onMoveToSection: (targetSectionId: string) => void;
+  onDragStartClaim: () => void;
+  onDropOnClaim: () => void;
   onDelete: () => void;
   onOpenNode: (nodeId: string) => void;
   onOpenSubDeck: (deckId: string) => void;
@@ -187,15 +196,21 @@ interface ClaimRowProps {
 }
 
 function ClaimRow({
+  sectionId,
+  allSections,
   claim,
   index,
   total,
   selectedNodeId,
+  alwaysShowChildren,
   macros,
   editorSettings,
   onUpdate,
   onInsertAfter,
   onMove,
+  onMoveToSection,
+  onDragStartClaim,
+  onDropOnClaim,
   onDelete,
   onOpenNode,
   onOpenSubDeck,
@@ -215,7 +230,17 @@ function ClaimRow({
   const [showDiagramStudio, setShowDiagramStudio] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pinnedTray, setPinnedTray] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const claimImageInputRef = useRef<HTMLInputElement | null>(null);
+  const sentenceRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (editingSentence && sentenceRef.current) {
+      const el = sentenceRef.current;
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [editingSentence, claim.topicSentence]);
 
   const renderedSentence = useMemo(
     () => renderInlineMathText(claim.topicSentence, macros),
@@ -281,20 +306,39 @@ function ClaimRow({
 
   return (
     <div
+      draggable={!editingSentence && !editingFormula && !editingCode && !editingBullets}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `${sectionId}:${claim.id}`);
+        onDragStartClaim();
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        onDropOnClaim();
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       className={`group relative border-l-2 py-4 pl-5 pr-3 transition ${
-        hasSelectedNode
-          ? 'border-[#2B4C7E] bg-[#FAF9F6]'
-          : 'border-transparent hover:border-[#CFC9BC] hover:bg-[#FCFBF9]'
+        dragOver
+          ? 'border-[#2B4C7E] bg-[#2B4C7E]/5 ring-1 ring-[#2B4C7E]/40'
+          : hasSelectedNode
+            ? 'border-[#2B4C7E] bg-[#FAF9F6]'
+            : 'border-transparent hover:border-[#CFC9BC] hover:bg-[#FCFBF9]'
       }`}
     >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          {/* Topic Sentence */}
+          {/* Topic Sentence — single-click immediate editing + auto-resizing textarea */}
           {editingSentence ? (
-            <input
-              type="text"
+            <textarea
+              ref={sentenceRef}
+              rows={1}
               autoFocus
               value={claim.topicSentence}
               onChange={(e) => onUpdate({ topicSentence: e.target.value })}
@@ -307,30 +351,42 @@ function ClaimRow({
                   e.preventDefault();
                   if (claim.topicSentence.trim()) setEditingSentence(false);
                   onInsertAfter();
-                } else if (e.key === 'Enter' && claim.topicSentence.trim()) {
+                } else if (e.key === 'Enter' && !e.shiftKey && claim.topicSentence.trim()) {
+                  e.preventDefault();
+                  setEditingSentence(false);
+                } else if (e.key === 'Escape' && claim.topicSentence.trim()) {
+                  e.preventDefault();
                   setEditingSentence(false);
                 }
               }}
               placeholder="トピックセンテンス（1文の主張、$...$ で数式可 · Ctrl/Cmd+Enter で次の主張を追加）"
-              className="font-editorial w-full border-b border-[#2B4C7E] bg-transparent pb-0.5 text-[16px] leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none"
+              className="font-editorial w-full resize-none overflow-hidden border-b border-[#2B4C7E] bg-transparent pb-0.5 text-[16px] leading-relaxed text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none"
             />
           ) : (
             <div
-              onDoubleClick={() => setEditingSentence(true)}
-              className="font-editorial text-[16px] leading-relaxed text-[#1B1A18]"
+              onClick={() => setEditingSentence(true)}
+              title="クリックして編集"
+              className="font-editorial cursor-text text-[16px] leading-relaxed text-[#1B1A18]"
               dangerouslySetInnerHTML={{
                 __html:
                   renderedSentence ||
-                  '<span class="text-[#9E9990]">（主張を入力）</span>',
+                  '<span class="text-[#9E9990]">（クリックして主張を入力）</span>',
               }}
             />
           )}
 
-          {/* Optional Key Formula (with LaTeX autocomplete & syntax error check) */}
+          {/* Optional Key Formula (click to edit, auto-commit on focus-out) */}
           {editingFormula ? (
-            <div className="mt-2.5 border border-[#CFC9BC] bg-white">
+            <div
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setEditingFormula(false);
+                }
+              }}
+              className="mt-2.5 border border-[#CFC9BC] bg-white"
+            >
               <div className="flex items-center justify-between border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
-                <span>代表数式（LaTeX、$$不要 ・ \ で補完）</span>
+                <span>代表数式（LaTeX、$$不要 ・ \ で補完 ・ 外クリックで確定）</span>
                 <button
                   type="button"
                   onClick={() => setEditingFormula(false)}
@@ -361,9 +417,16 @@ function ClaimRow({
             />
           ) : null}
 
-          {/* Optional Short Code Block on Deck */}
+          {/* Optional Short Code Block on Deck (auto-commit on focus-out) */}
           {editingCode && claim.keyCode ? (
-            <div className="mt-2.5 border border-[#CFC9BC] bg-[#FAF9F6] p-2.5">
+            <div
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  handleCloseCodeEditor();
+                }
+              }}
+              className="mt-2.5 border border-[#CFC9BC] bg-[#FAF9F6] p-2.5"
+            >
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-2">
                   <select
@@ -449,9 +512,16 @@ function ClaimRow({
             </div>
           ) : null}
 
-          {/* Optional Bullets Group (1 block per topic sentence) */}
+          {/* Optional Bullets Group (1 block per topic sentence, auto-commit on focus-out) */}
           {editingBullets ? (
-            <div className="mt-2.5 border border-[#CFC9BC] bg-white">
+            <div
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  handleCloseBulletsEditor();
+                }
+              }}
+              className="mt-2.5 border border-[#CFC9BC] bg-white"
+            >
               <div className="flex items-center justify-between border-b border-[#F0EDE6] bg-[#FAF9F6] px-2.5 py-1 text-[10px] text-[#8F8A80]">
                 <span>箇条書きのまとまり（Enter で自動継続・Markdown / LaTeX 対応）</span>
                 <div className="flex items-center gap-2">
@@ -636,6 +706,39 @@ function ClaimRow({
             />
           )}
 
+          {/* Compact Always-Visible Child Pills (when "子ノート常時表示" toggle is ON and tray is closed) */}
+          {alwaysShowChildren && !showChildrenTray && claim.children.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {claim.children.map((child) => (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => {
+                    if (child.kind === 'node') {
+                      onOpenNode(child.id);
+                    } else {
+                      onOpenSubDeck(child.id);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] transition cursor-pointer ${
+                    child.kind === 'node' && selectedNodeId === child.id
+                      ? 'border-[#2B4C7E] bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
+                      : 'border-[#E6E2D8] bg-[#FAF9F6] text-[#5C5850] hover:border-[#2B4C7E] hover:text-[#2B4C7E]'
+                  }`}
+                >
+                  {child.kind === 'deck' ? (
+                    <Folder className="h-3 w-3 text-[#2B4C7E]" />
+                  ) : (
+                    <FileText className="h-3 w-3 text-[#8F8A80]" />
+                  )}
+                  <span className="max-w-[200px] truncate">
+                    {child.title || (child.kind === 'deck' ? '無題の構成' : '無題のノート')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Hover-Revealed Children Tray (Nodes & Sub-Decks) */}
           {showChildrenTray && (
             <div className="mt-2.5 border-t border-[#ECE8DF] pt-2.5">
@@ -757,8 +860,33 @@ function ClaimRow({
           )}
         </div>
 
-        {/* Reorder & Delete Claim */}
+        {/* Drag Handle, Cross-Section Move, Reorder & Delete Claim */}
         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+          <span
+            title="ドラッグして別の位置・別セクションへ移動"
+            className="cursor-grab p-1 text-[#A6A198] hover:text-[#1B1A18]"
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </span>
+          {allSections.length > 1 && (
+            <select
+              value={sectionId}
+              onChange={(e) => {
+                if (e.target.value !== sectionId) {
+                  onMoveToSection(e.target.value);
+                }
+              }}
+              aria-label="別のセクションへ移動"
+              title="別のセクションへ移動"
+              className="max-w-[90px] truncate border border-[#E6E2D8] bg-white px-1 py-0.5 text-[10px] text-[#5C5850] focus:border-[#1B1A18] focus:outline-none cursor-pointer"
+            >
+              {allSections.map((s, sIdx) => (
+                <option key={s.id} value={s.id}>
+                  {String(sIdx + 1).padStart(2, '0')} {s.heading || '無題'}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             disabled={index === 0}
@@ -823,12 +951,16 @@ export default function DocumentEditorView({
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showScratchpad, setShowScratchpad] = useState(false);
+  const [alwaysShowChildren, setAlwaysShowChildren] = useState(false);
+  const [agentInitialDraft, setAgentInitialDraft] = useState<string | null>(null);
   const [showAgentChat, setShowAgentChat] = useState(false);
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [undoStack, setUndoStack] = useState<ShirubeDocument[]>([]);
   const [redoStack, setRedoStack] = useState<ShirubeDocument[]>([]);
   const lastUndoAtRef = useRef<number>(0);
+  const dragClaimRef = useRef<{ sectionId: string; claimId: string } | null>(null);
   const [editorSettings, setEditorSettings] = useState<EditorSettings>(
     DEFAULT_EDITOR_SETTINGS
   );
@@ -874,10 +1006,25 @@ export default function DocumentEditorView({
       if (ZOOM_STEPS.includes(saved)) {
         setZoomPercent(saved);
       }
+      setAlwaysShowChildren(
+        window.localStorage.getItem('shirube-always-show-children') === '1'
+      );
     } catch {
       // ignore storage errors
     }
   }, []);
+
+  const toggleAlwaysShowChildren = () => {
+    setAlwaysShowChildren((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('shirube-always-show-children', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const handleUpdateEditorSettings = (next: EditorSettings) => {
     setEditorSettings(next);
@@ -1083,6 +1230,118 @@ export default function DocumentEditorView({
     } else {
       setSelectedNodeId(null);
     }
+  };
+
+  const moveClaimToPosition = (
+    fromSectionId: string,
+    claimId: string,
+    toSectionId: string,
+    toIndex?: number
+  ) => {
+    mutateCurrentDeck((d) => {
+      let movingClaim: ClaimItem | null = null;
+      const without = d.sections.map((s) => {
+        if (s.id !== fromSectionId) return s;
+        const found = s.claims.find((c) => c.id === claimId);
+        if (found) movingClaim = found;
+        return { ...s, claims: s.claims.filter((c) => c.id !== claimId) };
+      });
+      if (!movingClaim) return d;
+      const picked: ClaimItem = movingClaim;
+      return {
+        ...d,
+        sections: without.map((s) => {
+          if (s.id !== toSectionId) return s;
+          const next = [...s.claims];
+          if (typeof toIndex === 'number' && toIndex >= 0 && toIndex <= next.length) {
+            next.splice(toIndex, 0, picked);
+          } else {
+            next.push(picked);
+          }
+          return { ...s, claims: next };
+        }),
+      };
+    });
+  };
+
+  const updateScratchpad = (nextText: string) => {
+    onChangeDocument((prev) => ({
+      ...prev,
+      scratchpad: nextText,
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const promoteScratchpadToClaims = () => {
+    const raw = (document.scratchpad ?? '').trim();
+    if (!raw) return;
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[-*•]\s+/, '').trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    const targetSec = currentDeck.sections[currentDeck.sections.length - 1];
+    if (!targetSec) return;
+
+    const newClaims: ClaimItem[] = lines.map((line) => ({
+      id: makeId('claim'),
+      topicSentence: line,
+      keyFormula: '',
+      children: [],
+    }));
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === targetSec.id ? { ...s, claims: [...s.claims, ...newClaims] } : s
+      ),
+    }));
+    updateScratchpad('');
+    notify(`${newClaims.length} 件の仮メモを主張として追加しました`);
+  };
+
+  const promoteScratchpadToNote = () => {
+    const raw = (document.scratchpad ?? '').trim();
+    if (!raw) return;
+    const targetSec = currentDeck.sections[currentDeck.sections.length - 1];
+    const targetClaim = targetSec?.claims[targetSec.claims.length - 1];
+    if (!targetSec || !targetClaim) return;
+
+    const firstLine = raw.split(/\r?\n/).find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || '仮メモからのノート';
+    const newNode: NodeItem = {
+      kind: 'node',
+      id: makeId('node'),
+      title: firstLine.slice(0, 40),
+      status: 'draft',
+      content: raw,
+    };
+    mutateCurrentDeck((d) => ({
+      ...d,
+      sections: d.sections.map((s) =>
+        s.id === targetSec.id
+          ? {
+              ...s,
+              claims: s.claims.map((c) =>
+                c.id === targetClaim.id
+                  ? { ...c, children: [...c.children, newNode] }
+                  : c
+              ),
+            }
+          : s
+      ),
+    }));
+    updateScratchpad('');
+    setSelectedNodeId(newNode.id);
+    notify(`仮メモをノート「${newNode.title}」として保存しました`);
+  };
+
+  const sendScratchpadToAgent = () => {
+    const raw = (document.scratchpad ?? '').trim();
+    if (!raw) return;
+    setAgentInitialDraft(
+      `以下の仮メモの内容を、現在の構成・ノートへ体系的に整理して反映してください:\n\n${raw}`
+    );
+    setShowAgentChat(true);
   };
 
   // --- Deck & Section Mutations ---
@@ -1850,7 +2109,91 @@ export default function DocumentEditorView({
                 placeholder="副題（任意）"
                 className="mt-1.5 w-full bg-transparent text-xs text-[#6E6A63] placeholder:text-[#B5B0A6] focus:outline-none"
               />
+
+              {/* Quiet Study Utilities: Scratchpad & Always-Show-Children */}
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-[#6E6A63]">
+                <button
+                  type="button"
+                  onClick={() => setShowScratchpad((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 border px-2 py-0.5 transition cursor-pointer ${
+                    showScratchpad
+                      ? 'border-[#1B1A18] bg-[#FAF9F6] font-medium text-[#1B1A18]'
+                      : 'border-[#E6E2D8] bg-white hover:border-[#CFC9BC] hover:text-[#1B1A18]'
+                  }`}
+                >
+                  <StickyNote className="h-3 w-3 text-[#2B4C7E]" />
+                  <span>仮メモ</span>
+                  {document.scratchpad?.trim() && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleAlwaysShowChildren}
+                  title="ON にするとホバーせずに子ノート名へ 1 クリックでアクセスできます"
+                  className={`inline-flex items-center gap-1.5 border px-2 py-0.5 transition cursor-pointer ${
+                    alwaysShowChildren
+                      ? 'border-[#2B4C7E] bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
+                      : 'border-[#E6E2D8] bg-white hover:border-[#CFC9BC] hover:text-[#1B1A18]'
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  <span>子ノート常時表示</span>
+                </button>
+              </div>
             </header>
+
+            {/* Collapsible Study Scratchpad (for messy real-time notes before structuring) */}
+            {showScratchpad && (
+              <section className="mt-5 border border-[#CFC9BC] bg-[#FAF9F6] p-3.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#1B1A18]">
+                    <StickyNote className="h-3.5 w-3.5 text-[#2B4C7E]" />
+                    仮メモ（勉強中の書き殴り・未整理メモ）
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!document.scratchpad?.trim()}
+                      onClick={promoteScratchpadToClaims}
+                      title="各行をそのまま末尾セクションの新しい主張として追加"
+                      className="border border-[#CFC9BC] bg-white px-2 py-0.5 text-[10.5px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                    >
+                      各行を主張へ追加
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!document.scratchpad?.trim()}
+                      onClick={promoteScratchpadToNote}
+                      title="全文を末尾の主張の新しいノートとして保存"
+                      className="border border-[#CFC9BC] bg-white px-2 py-0.5 text-[10.5px] text-[#1B1A18] transition hover:border-[#1B1A18] disabled:opacity-40 cursor-pointer"
+                    >
+                      ノート化
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!document.scratchpad?.trim()}
+                      onClick={sendScratchpadToAgent}
+                      title="仮メモの内容を AI チャットへ渡して構成・ノートに整理"
+                      className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2 py-0.5 text-[10.5px] text-white transition hover:bg-[#223D66] disabled:opacity-40 cursor-pointer"
+                    >
+                      <Bot className="h-3 w-3" />
+                      AIで整理
+                    </button>
+                  </div>
+                </div>
+                <SmartMarkdownTextarea
+                  rows={4}
+                  value={document.scratchpad ?? ''}
+                  onChange={updateScratchpad}
+                  macros={document.macros}
+                  settings={editorSettings}
+                  placeholder="まずはここに式や気づきを雑に書き留めて、あとから「各行を主張へ追加」「ノート化」「AIで整理」で構造化できます（LaTeX \ 補完対応）"
+                  className="bg-white px-2.5 py-2 text-xs leading-relaxed"
+                />
+              </section>
+            )}
 
             {/* Sections with Colab-style between-section insertion dividers */}
             <div className="mt-6">
@@ -1914,10 +2257,16 @@ export default function DocumentEditorView({
                       {section.claims.map((claim, cIdx) => (
                         <ClaimRow
                           key={claim.id}
+                          sectionId={section.id}
+                          allSections={currentDeck.sections.map((s) => ({
+                            id: s.id,
+                            heading: s.heading,
+                          }))}
                           claim={claim}
                           index={cIdx}
                           total={section.claims.length}
                           selectedNodeId={selectedNodeId}
+                          alwaysShowChildren={alwaysShowChildren}
                           macros={document.macros}
                           editorSettings={editorSettings}
                           onUpdate={(patch) =>
@@ -1925,6 +2274,23 @@ export default function DocumentEditorView({
                           }
                           onInsertAfter={() => insertClaimAfter(section.id, cIdx)}
                           onMove={(dir) => moveClaim(section.id, cIdx, dir)}
+                          onMoveToSection={(targetSecId) => {
+                            moveClaimToPosition(section.id, claim.id, targetSecId);
+                            notify('主張を別のセクションへ移動しました');
+                          }}
+                          onDragStartClaim={() => {
+                            dragClaimRef.current = {
+                              sectionId: section.id,
+                              claimId: claim.id,
+                            };
+                          }}
+                          onDropOnClaim={() => {
+                            const src = dragClaimRef.current;
+                            dragClaimRef.current = null;
+                            if (!src) return;
+                            if (src.claimId === claim.id) return;
+                            moveClaimToPosition(src.sectionId, src.claimId, section.id, cIdx);
+                          }}
                           onDelete={() => deleteClaim(section.id, claim.id)}
                           onOpenNode={(nodeId) => setSelectedNodeId(nodeId)}
                           onOpenSubDeck={handleOpenSubDeck}
@@ -2012,6 +2378,14 @@ export default function DocumentEditorView({
                     patch
                   )
                 }
+                onPromoteFormulaToClaim={(formula) => {
+                  updateClaim(
+                    activeNodeContext.sectionId,
+                    activeNodeContext.claim.id,
+                    { keyFormula: formula }
+                  );
+                  notify('ノートの数式を親主張の代表数式へ反映しました');
+                }}
                 onDeleteNode={() => {
                   deleteChild(
                     activeNodeContext.sectionId,
@@ -2052,6 +2426,8 @@ export default function DocumentEditorView({
           document={document}
           currentDeck={currentDeck}
           activeNode={activeNodeContext?.node ?? null}
+          initialDraft={agentInitialDraft}
+          onConsumeInitialDraft={() => setAgentInitialDraft(null)}
           onApplyDocument={(nextDoc, notice) => {
             onChangeDocument(() => nextDoc);
             notify(notice);

@@ -56,6 +56,8 @@ interface AgentChatPopupProps {
   document: ShirubeDocument;
   currentDeck: DeckItem;
   activeNode: NodeItem | null;
+  initialDraft?: string | null;
+  onConsumeInitialDraft?: () => void;
   onApplyDocument: (nextDoc: ShirubeDocument, notice: string) => void;
   onOpenFolderSyncModal: () => void;
   onClose: () => void;
@@ -109,6 +111,8 @@ export default function AgentChatPopup({
   document,
   currentDeck,
   activeNode,
+  initialDraft,
+  onConsumeInitialDraft,
   onApplyDocument,
   onOpenFolderSyncModal,
   onClose,
@@ -133,6 +137,14 @@ export default function AgentChatPopup({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [liveLogs, setLiveLogs] = useState<AgentProgressLog[]>([]);
+
+  useEffect(() => {
+    if (initialDraft && initialDraft.trim()) {
+      setInput(initialDraft);
+      setActiveTab('chat');
+      onConsumeInitialDraft?.();
+    }
+  }, [initialDraft, onConsumeInitialDraft]);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
 
