@@ -5,10 +5,9 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileCode2,
   FileText,
+  Languages,
   Layers,
   Loader2,
   Plus,
@@ -22,10 +21,12 @@ import {
   convertPdfToStructuredPaper,
   fetchArxivStructuredPaper,
   formatParagraphForMemo,
+  inferSectionRoleJa,
   parsePlainTextToStructuredPaper,
   type PaperParagraph,
   type StructuredPaper,
 } from '@/lib/paperReader';
+import { buildBilingualReadingPrompt } from '@/lib/structureLanguage';
 
 export interface ReferencePdfTarget {
   title: string;
@@ -39,15 +40,18 @@ interface PaperReaderPaneProps {
   target: ReferencePdfTarget;
   macros: Record<string, string>;
   onAppendToMemo: (snippet: string, notice?: string) => void;
+  onAskAgent?: (prompt: string) => void;
   onClose: () => void;
 }
 
 type ReaderTab = 'structure' | 'pdf' | 'markdown';
+type ReadingDepth = 'skeleton' | 'skeleton-conclusion' | 'full';
 
 export default function PaperReaderPane({
   target,
   macros,
   onAppendToMemo,
+  onAskAgent,
   onClose,
 }: PaperReaderPaneProps) {
   const detectedArxivId = target.arxivId || extractArxivId(target.url) || undefined;
@@ -56,7 +60,8 @@ export default function PaperReaderPane({
   const [paper, setPaper] = useState<StructuredPaper | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [skeletonOnly, setSkeletonOnly] = useState(true);
+  const [readingDepth, setReadingDepth] = useState<ReadingDepth>('skeleton');
+  const [bilingualMode, setBilingualMode] = useState(false);
   const [expandedParaIds, setExpandedParaIds] = useState<Record<string, boolean>>({});
   const [showToc, setShowToc] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -185,9 +190,9 @@ export default function PaperReaderPane({
       );
     }
 
-    // Proof Block (collapsed by default in skeleton mode)
+    // Proof Block (collapsed by default in skeleton modes)
     if (kind === 'proof') {
-      const isExpanded = !skeletonOnly || Boolean(expandedParaIds[p.id]);
+      const isExpanded = readingDepth === 'full' || Boolean(expandedParaIds[p.id]);
       const fullHtml = renderInlineMathText(p.fullText, macros);
       return (
         <div
@@ -238,10 +243,18 @@ export default function PaperReaderPane({
       );
     }
 
-    const isExpanded = !skeletonOnly || Boolean(expandedParaIds[p.id]);
+    const isExpanded = readingDepth === 'full' || Boolean(expandedParaIds[p.id]);
+    const showConclusionPreview =
+      !isExpanded &&
+      readingDepth === 'skeleton-conclusion' &&
+      Boolean(p.concludingSentence) &&
+      p.concludingSentence !== p.topicSentence;
     const topicHtml = renderInlineMathText(p.topicSentence, macros);
     const supportHtml = p.supportingText
       ? renderInlineMathText(p.supportingText, macros)
+      : '';
+    const conclusionHtml = showConclusionPreview && p.concludingSentence
+      ? renderInlineMathText(p.concludingSentence, macros)
       : '';
 
     const cardBorderClass =
@@ -298,23 +311,133 @@ export default function PaperReaderPane({
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              onAppendToMemo(
-                formatParagraphForMemo(p, true),
-                kind === 'theorem'
-                  ? '定理・定義をメモ帳へ追加しました'
-                  : '段落の主張と根拠をメモ帳へ追加しました'
-              )
-            }
-            title="このブロックの主張と根拠をメモ帳へ送る"
-            className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-80 transition hover:border-[#2B4C7E] hover:bg-white hover:opacity-100 cursor-pointer"
-          >
-            <Plus className="h-2.5 w-2.5" />
-            メモへ
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {onAskAgent && kind !== 'figure' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAskAgent(
+                    buildBilingualReadingPrompt({
+                      scope: 'paragraph',
+                      text: p.fullText,
+                      mode: bilingualMode ? 'bilingual-note' : 'ja-summary',
+                    })
+                  )
+                }
+                title="AI にこの段落を日本語要約・解説してメモ帳へ追記してもらう"
+                className="inline-flex items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#5C5850] opacity-75 transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] hover:opacity-100 cursor-pointer"
+              >
+                <Languages className="h-2.5 w-2.5" />
+                AI和訳
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onAppendToMemo(
+                  formatParagraphForMemo(p, true, {
+                    bilingualTemplate: bilingualMode,
+                  }),
+                  kind === 'theorem'
+                    ? '定理・定義をメモ帳へ追加しました'
+                    : kind === 'figure'
+                      ? '図・表をメモ帳へ追加しました'
+                      : bilingualMode
+                        ? '和英対訳テンプレ付きでメモ帳へ追加しました'
+                        : '段落の主張と根拠をメモ帳へ追加しました'
+                )
+              }
+              title={
+                bilingualMode
+                  ? 'この段落を和英対訳テンプレート付きでメモ帳へ送る'
+                  : 'このブロックの主張と根拠をメモ帳へ送る'
+              }
+              className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-80 transition hover:border-[#2B4C7E] hover:bg-white hover:opacity-100 cursor-pointer"
+            >
+              <Plus className="h-2.5 w-2.5" />
+              {kind === 'figure' && p.tableData
+                ? '表をメモへ'
+                : kind === 'figure' && p.imageUrls?.length
+                  ? '図をメモへ'
+                  : bilingualMode
+                    ? '和英メモ'
+                    : 'メモへ'}
+            </button>
+          </div>
         </div>
+
+        {/* Inline Figure Images */}
+        {kind === 'figure' && p.imageUrls && p.imageUrls.length > 0 && (
+          <div className="mt-2 space-y-2">
+            {p.imageUrls.map((url, idx) => (
+              <a
+                key={`${p.id}-img-${idx}`}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="クリックで原寸画像を別タブ表示"
+                className="block overflow-hidden border border-[#E6E2D8] bg-white p-1.5 transition hover:border-[#2B4C7E]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={url}
+                  alt={p.label || 'Paper figure'}
+                  loading="lazy"
+                  className="mx-auto max-h-64 w-auto max-w-full object-contain"
+                />
+              </a>
+            ))}
+          </div>
+        )}
+
+        {/* Inline Structured Table */}
+        {kind === 'figure' && p.tableData && (
+          <div className="mt-2 overflow-x-auto border border-[#E6E2D8] bg-white">
+            <table className="w-full border-collapse text-[10.5px]">
+              <thead>
+                <tr className="border-b border-[#CFC9BC] bg-[#F4F1EA]">
+                  {p.tableData.headers.map((h, i) => (
+                    <th
+                      key={`${p.id}-th-${i}`}
+                      className="px-2 py-1 text-left font-semibold text-[#1B1A18]"
+                      dangerouslySetInnerHTML={{
+                        __html: renderInlineMathText(h, macros),
+                      }}
+                    />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {p.tableData.rows.map((row, rIdx) => (
+                  <tr
+                    key={`${p.id}-tr-${rIdx}`}
+                    className="border-b border-[#F0EDE6] last:border-b-0"
+                  >
+                    {row.map((cell, cIdx) => (
+                      <td
+                        key={`${p.id}-td-${rIdx}-${cIdx}`}
+                        className="px-2 py-1 text-[#3B3935]"
+                        dangerouslySetInnerHTML={{
+                          __html: renderInlineMathText(cell, macros),
+                        }}
+                      />
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Skeleton + Conclusion preview (ideal for Experiments / Results paragraphs) */}
+        {showConclusionPreview && conclusionHtml && (
+          <div className="mt-1.5 border-t border-dashed border-[#E6E2D8] pl-4 pt-1.5 text-[11.5px] leading-relaxed text-[#2B4C7E]">
+            <span className="mr-1.5 inline-block bg-[#2B4C7E]/10 px-1 py-0.2 font-mono text-[9.5px] font-semibold text-[#2B4C7E]">
+              結論
+            </span>
+            <span dangerouslySetInnerHTML={{ __html: conclusionHtml }} />
+          </div>
+        )}
 
         {isExpanded && supportHtml && (
           <div
@@ -404,45 +527,58 @@ export default function PaperReaderPane({
       {tab === 'structure' && (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* Sub-toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-[#FAF9F6] px-3 py-1.5 text-[11px]">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSkeletonOnly((v) => !v)}
-                className={`inline-flex items-center gap-1 border px-2 py-0.5 transition cursor-pointer ${
-                  skeletonOnly
-                    ? 'border-[#2B4C7E] bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
-                    : 'border-[#CFC9BC] bg-white text-[#5C5850]'
-                }`}
-              >
-                {skeletonOnly ? (
-                  <Eye className="h-3 w-3" />
-                ) : (
-                  <EyeOff className="h-3 w-3" />
-                )}
-                {skeletonOnly ? '骨格モード（第1文のみ）' : '全文展開中'}
-              </button>
-              {paper && (
-                <>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#E6E2D8] bg-[#FAF9F6] px-3 py-1.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* 3-stage Reading Depth selector */}
+              <div className="inline-flex border border-[#CFC9BC] bg-white p-0.5">
+                {(
+                  [
+                    { id: 'skeleton', label: '骨格' },
+                    { id: 'skeleton-conclusion', label: '骨格＋結論' },
+                    { id: 'full', label: '全文' },
+                  ] as const
+                ).map((m) => (
                   <button
+                    key={m.id}
                     type="button"
-                    onClick={() => setShowToc((v) => !v)}
-                    className={`border px-2 py-0.5 text-[10.5px] transition cursor-pointer ${
-                      showToc
-                        ? 'border-[#1B1A18] bg-[#1B1A18] text-white'
-                        : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18]'
+                    onClick={() => setReadingDepth(m.id)}
+                    className={`px-1.5 py-0.5 transition cursor-pointer ${
+                      readingDepth === m.id
+                        ? 'bg-[#2B4C7E] font-medium text-white'
+                        : 'text-[#5C5850] hover:text-[#1B1A18]'
                     }`}
                   >
-                    目次 ({paper.sections.length})
+                    {m.label}
                   </button>
-                  <span className="text-[10px] text-[#8F8A80]">
-                    {paper.sourceKind === 'arxiv-html'
-                      ? 'arXiv HTML'
-                      : paper.sourceKind === 'pdf'
-                        ? 'PDF 抽出'
-                        : 'テキスト解析'}
-                  </span>
-                </>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setBilingualMode((v) => !v)}
+                title="ON にすると `+ 和英メモ` で英語原文＋日本語要約スロット付きで転送します"
+                className={`inline-flex items-center gap-1 border px-1.5 py-0.5 transition cursor-pointer ${
+                  bilingualMode
+                    ? 'border-[#2B4C7E] bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
+                    : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18]'
+                }`}
+              >
+                <Languages className="h-3 w-3" />
+                和英
+              </button>
+
+              {paper && (
+                <button
+                  type="button"
+                  onClick={() => setShowToc((v) => !v)}
+                  className={`border px-1.5 py-0.5 transition cursor-pointer ${
+                    showToc
+                      ? 'border-[#1B1A18] bg-[#1B1A18] text-white'
+                      : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18]'
+                  }`}
+                >
+                  目次 ({paper.sections.length})
+                </button>
               )}
             </div>
 
@@ -523,6 +659,7 @@ export default function PaperReaderPane({
                       : lvl === 2
                         ? 'text-[12px] font-semibold text-[#2E2D2A]'
                         : 'text-[11.5px] font-medium text-[#4A4740]';
+                  const roleJa = inferSectionRoleJa(sec.heading);
                   return (
                     <section
                       key={sec.id}
@@ -534,24 +671,51 @@ export default function PaperReaderPane({
                           <span className="mr-1.5 font-mono text-[10px] text-[#2B4C7E]">
                             {String(sIdx + 1).padStart(2, '0')}
                           </span>
+                          {roleJa && (
+                            <span className="mr-1.5 inline-block border border-[#CFC9BC] bg-[#FAF9F6] px-1 py-0.2 font-sans text-[9px] font-medium text-[#6E6A63]">
+                              {roleJa}
+                            </span>
+                          )}
                           <span
                             dangerouslySetInnerHTML={{
                               __html: renderInlineMathText(sec.heading, macros),
                             }}
                           />
                         </h3>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAppendToMemo(
-                              `# ${sec.heading}`,
-                              `セクション見出し「${sec.heading}」をメモ帳へ追加しました`
-                            )
-                          }
-                          className="shrink-0 text-[10px] text-[#2B4C7E] hover:underline cursor-pointer"
-                        >
-                          + # 節をメモへ
-                        </button>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {onAskAgent && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskAgent(
+                                  buildBilingualReadingPrompt({
+                                    scope: 'section',
+                                    heading: sec.heading,
+                                    text: sec.paragraphs
+                                      .map((p) => p.topicSentence)
+                                      .join('\n'),
+                                    mode: bilingualMode ? 'bilingual-note' : 'ja-summary',
+                                  })
+                                )
+                              }
+                              className="text-[10px] text-[#5C5850] hover:text-[#2B4C7E] hover:underline cursor-pointer"
+                            >
+                              AI要約
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAppendToMemo(
+                                `# ${sec.heading}`,
+                                `セクション見出し「${sec.heading}」をメモ帳へ追加しました`
+                              )
+                            }
+                            className="text-[10px] text-[#2B4C7E] hover:underline cursor-pointer"
+                          >
+                            + # 節をメモへ
+                          </button>
+                        </div>
                       </div>
                       <div className="space-y-2">
                         {sec.paragraphs.map((p, pIdx) =>

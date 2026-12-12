@@ -1,7 +1,14 @@
-import type { ClaimItem, DeckSection, NodeItem } from '@/types/shirube';
-import { makeId } from './tree';
+import type { DeckSection } from '@/types/shirube';
+import {
+  renderStructureSpecToDeckSections,
+  type ShirubeStructureSpec,
+  type StructureLanguageMode,
+  type StructureSpecClaim,
+  type StructureSpecSection,
+} from './structureLanguage';
 
 export interface MechanicalConversionResult {
+  spec: ShirubeStructureSpec;
   sections: DeckSection[];
   stats: {
     sections: number;
@@ -11,25 +18,21 @@ export interface MechanicalConversionResult {
 }
 
 /**
- * Deterministically converts a structured (or semi-structured) Markdown memo
- * into Shirube `DeckSection[]` (with Claims, key formulas, short code snippets,
- * and attached detail Notes) without overwriting any existing content.
- *
- * Rules:
- * - `# Heading` -> new `DeckSection`
- * - `## Heading` -> new `ClaimItem`
- * - First `$$ ... $$` block under a claim -> `claim.keyFormula`
- * - First short fenced code block (<= 10 lines, non-diagram) -> `claim.keyCode`
- * - Remaining prose / `###` subheadings / long code / diagrams under a claim -> attached `NodeItem`
- * - If no `#` / `##` headings exist, top-level bullets or paragraphs become `ClaimItem`s
+ * Compiles a structured (or semi-structured) Markdown memo into the generic
+ * `ShirubeStructureSpec` (`shirube-structure/v1`) intermediate representation.
+ * Both the mechanical converter and AI coding agents operate on this same spec.
  */
-export function convertMarkdownMemoToSections(
+export function compileMemoToStructureSpec(
   rawMarkdown: string,
-  options?: { defaultSectionHeading?: string }
-): MechanicalConversionResult {
+  options?: { defaultSectionHeading?: string; languageMode?: StructureLanguageMode }
+): ShirubeStructureSpec {
   const source = rawMarkdown.trim();
   if (!source) {
-    return { sections: [], stats: { sections: 0, claims: 0, notes: 0 } };
+    return {
+      specVersion: 'shirube-structure/v1',
+      language: options?.languageMode || 'auto',
+      sections: [],
+    };
   }
 
   const lines = source.split(/\r?\n/);
@@ -108,10 +111,7 @@ export function convertMarkdownMemoToSections(
     }
   }
 
-  let totalClaims = 0;
-  let totalNotes = 0;
-
-  const finalizeClaimBucket = (bucket: RawClaimBucket): ClaimItem | null => {
+  const finalizeClaimBucket = (bucket: RawClaimBucket): StructureSpecClaim | null => {
     let keyFormula = '';
     let keyCode: { language: string; code: string } | undefined;
     const noteLines: string[] = [];
@@ -127,9 +127,6 @@ export function convertMarkdownMemoToSections(
         seenNoteSubheading = true;
       }
 
-      // 1. Extract first display math block as keyFormula.
-      // If it appears AFTER a `###` note subheading (e.g. appended via `+ $$ メモへ`
-      // right after `+ メモへ`), keep it in the note body as well so it is never lost.
       if (!keyFormula && trimmed.startsWith('$$')) {
         const startIdx = idx;
         if (trimmed.endsWith('$$') && trimmed.length > 4) {
@@ -165,7 +162,6 @@ export function convertMarkdownMemoToSections(
         continue;
       }
 
-      // 2. Extract first short non-diagram code block as keyCode
       if (!keyCode && trimmed.startsWith('```')) {
         const lang = trimmed.slice(3).trim().toLowerCase();
         const codeLines: string[] = [];
@@ -175,12 +171,11 @@ export function convertMarkdownMemoToSections(
           codeLines.push(body[idx]);
           idx++;
         }
-        if (idx < body.length) idx++; // skip closing ```
+        if (idx < body.length) idx++;
         const isDiagram = lang === 'mermaid' || lang === 'svg';
         if (!isDiagram && codeLines.length > 0 && codeLines.length <= 10) {
           keyCode = { language: lang || 'text', code: codeLines.join('\n').trimEnd() };
         } else {
-          // Keep long code or diagrams in the detail note
           for (let k = startIdx; k < idx; k++) {
             noteLines.push(body[k]);
           }
@@ -192,11 +187,9 @@ export function convertMarkdownMemoToSections(
       idx++;
     }
 
-    // Drop placeholder-only lines like bare "-" or "•"
     const cleanedNoteLines = noteLines.filter((l) => !/^\s*[-*•]\s*$/.test(l));
     const noteContent = cleanedNoteLines.join('\n').trim();
 
-    // Skip empty template placeholder claims like `## 要点・メモ\n- `
     if (
       !keyFormula &&
       !keyCode &&
@@ -206,37 +199,34 @@ export function convertMarkdownMemoToSections(
       return null;
     }
 
-    const children: NodeItem[] = [];
-    if (noteContent) {
-      const firstSubHeading = noteContent.match(/^###+\s+(.+)$/m)?.[1]?.trim();
-      const noteTitle =
-        firstSubHeading ||
-        `${bucket.topicSentence.replace(/\$[^$]+\$/g, '').trim().slice(0, 26) || 'メモ'}（詳細）`;
-      children.push({
-        kind: 'node',
-        id: makeId('node'),
-        title: noteTitle,
-        status: 'draft',
-        content: noteContent,
-      });
-      totalNotes++;
-    }
+    // Detect optional inline Japanese summary line (`- 要点（日本語）: ...`) on the same line only
+    const jaMatch = noteContent.match(/^[ \t]*-[ \t]*要点（日本語）:[ \t]*([^\r\n]+)$/m);
+    const topicJa = jaMatch?.[1]?.trim() || undefined;
 
-    totalClaims++;
+    const notes = noteContent
+      ? [
+          {
+            title:
+              noteContent.match(/^###+\s+(.+)$/m)?.[1]?.trim() ||
+              `${bucket.topicSentence.replace(/\$[^$]+\$/g, '').trim().slice(0, 26) || 'メモ'}（詳細）`,
+            content: noteContent,
+          },
+        ]
+      : undefined;
+
     return {
-      id: makeId('claim'),
-      topicSentence: bucket.topicSentence,
-      keyFormula,
-      ...(keyCode ? { keyCode } : {}),
-      children,
+      topic: bucket.topicSentence,
+      ...(topicJa ? { topicJa } : {}),
+      ...(keyFormula ? { formula: keyFormula } : {}),
+      ...(keyCode ? { code: keyCode } : {}),
+      ...(notes ? { notes } : {}),
     };
   };
 
-  const sections: DeckSection[] = rawSections
+  const sections: StructureSpecSection[] = rawSections
     .map((sec) => {
-      const claims: ClaimItem[] = [];
+      const claims: StructureSpecClaim[] = [];
 
-      // Convert any loose lines before the first `##` into claims
       const looseTrimmed = sec.looseLines.join('\n').trim();
       if (looseTrimmed) {
         const blocks = looseTrimmed.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
@@ -247,24 +237,11 @@ export function convertMarkdownMemoToSections(
             for (const bl of blockLines) {
               const text = bl.trim().replace(/^[-*•]\s+/, '').trim();
               if (!text) continue;
-              totalClaims++;
-              claims.push({
-                id: makeId('claim'),
-                topicSentence: text,
-                keyFormula: '',
-                children: [],
-              });
+              claims.push({ topic: text });
             }
           } else if (blockLines.length === 1 && !block.startsWith('```') && !block.startsWith('$$')) {
-            totalClaims++;
-            claims.push({
-              id: makeId('claim'),
-              topicSentence: block.replace(/^[-*•]\s+/, '').trim(),
-              keyFormula: '',
-              children: [],
-            });
+            claims.push({ topic: block.replace(/^[-*•]\s+/, '').trim() });
           } else {
-            // Multi-line paragraph/code/math block -> claim + detail note
             const firstLine =
               blockLines.find((l) => l.trim() && !l.trim().startsWith('```') && !l.trim().startsWith('$$'))
                 ?.replace(/^[-*•#]+\s*/, '')
@@ -285,20 +262,36 @@ export function convertMarkdownMemoToSections(
 
       if (claims.length === 0) return null;
       return {
-        id: makeId('sec'),
         heading: sec.heading,
         claims,
       };
     })
-    .filter((s): s is DeckSection => s !== null);
+    .filter((s): s is StructureSpecSection => s !== null);
 
   return {
+    specVersion: 'shirube-structure/v1',
+    language: options?.languageMode || 'auto',
     sections,
-    stats: {
-      sections: sections.length,
-      claims: totalClaims,
-      notes: totalNotes,
-    },
+  };
+}
+
+/**
+ * Deterministically converts a structured (or semi-structured) Markdown memo
+ * into Shirube `DeckSection[]` by compiling it first into the generic
+ * `ShirubeStructureSpec` (`shirube-structure/v1`) and then rendering that spec.
+ */
+export function convertMarkdownMemoToSections(
+  rawMarkdown: string,
+  options?: { defaultSectionHeading?: string; languageMode?: StructureLanguageMode }
+): MechanicalConversionResult {
+  const spec = compileMemoToStructureSpec(rawMarkdown, options);
+  const rendered = renderStructureSpecToDeckSections(spec, {
+    languageMode: options?.languageMode,
+  });
+  return {
+    spec,
+    sections: rendered.sections,
+    stats: rendered.stats,
   };
 }
 

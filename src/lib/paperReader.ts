@@ -6,6 +6,11 @@ export type PaperBlockKind =
   | 'figure'
   | 'list';
 
+export interface PaperTableData {
+  headers: string[];
+  rows: string[][];
+}
+
 export interface PaperParagraph {
   id: string;
   /** ブロック種別（既定: 'paragraph'） */
@@ -14,10 +19,16 @@ export interface PaperParagraph {
   label?: string;
   /** 独立数式ブロックの LaTeX 本文（kind === 'equation' のとき） */
   mathLatex?: string;
+  /** arXiv HTML の図画像 URL（絶対 URL 解決済み） */
+  imageUrls?: string[];
+  /** arXiv HTML の表データ（セル内 LaTeX 復元済み） */
+  tableData?: PaperTableData;
   /** パラグラフライティングの第1文（その段落の主張・トピックセンテンス） */
   topicSentence: string;
   /** 第2文以降（根拠・導出・具体例・実験詳細） */
   supportingText: string;
+  /** 段落の最終文（結論・実験結果のハイライト用。2文以上ある場合） */
+  concludingSentence?: string;
   /** 段落全文（LaTeX 数式 $...$ 復元済み） */
   fullText: string;
 }
@@ -79,18 +90,18 @@ const ABBREVIATIONS = new Set([
 ]);
 
 /**
- * Splits an academic paragraph into its Topic Sentence (1st sentence) and Supporting Sentences,
- * respecting Japanese punctuation (`。`), English periods (avoiding abbreviations like `e.g.`,
- * `et al.`, `N.V.S.`, `Fig.`, decimal numbers, lowercase continuations, and `$...$` math spans).
+ * Splits an academic paragraph into an array of sentences, respecting Japanese punctuation,
+ * English periods (avoiding abbreviations like `e.g.`, `et al.`, `N.V.S.`, `Fig.`, decimals,
+ * lowercase continuations, and `$...$` math spans).
  */
-export function splitParagraphWriting(rawParagraph: string): {
-  topicSentence: string;
-  supportingText: string;
-} {
+export function splitIntoSentences(rawParagraph: string): string[] {
   const text = rawParagraph.replace(/\s+/g, ' ').trim();
-  if (!text) return { topicSentence: '', supportingText: '' };
+  if (!text) return [];
 
+  const sentences: string[] = [];
+  let start = 0;
   let inMath = false;
+
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '$' && (i === 0 || text[i - 1] !== '\\')) {
@@ -101,32 +112,32 @@ export function splitParagraphWriting(rawParagraph: string): {
 
     // Japanese sentence terminator
     if (ch === '。' || ch === '！' || ch === '？') {
-      const topic = text.slice(0, i + 1).trim();
-      const rest = text.slice(i + 1).trim();
-      return { topicSentence: topic, supportingText: rest };
+      const seg = text.slice(start, i + 1).trim();
+      if (seg) sentences.push(seg);
+      start = i + 1;
+      continue;
     }
 
-    // English sentence terminator: `.`, `!`, `?` followed by whitespace
+    // English sentence terminator: `.`, `!`, `?` followed by whitespace or end
     if (ch === '.' || ch === '!' || ch === '?') {
       const next = text[i + 1];
       if (!next) {
-        return { topicSentence: text, supportingText: '' };
+        const seg = text.slice(start).trim();
+        if (seg) sentences.push(seg);
+        start = text.length;
+        break;
       }
       if (!/\s/.test(next)) continue;
 
       const rest = text.slice(i + 1).trim();
-      // If the continuation starts with a lowercase letter (e.g. "N.V.S. property" or
-      // "What ...? and how ...?"), it is almost certainly not a true sentence boundary.
       if (/^[a-z]/.test(rest)) {
         continue;
       }
 
       if (ch === '.') {
-        // Ignore decimal numbers (e.g. 3.14)
         if (i > 0 && /\d/.test(text[i - 1]) && /\d/.test(text[i + 1] || '')) {
           continue;
         }
-        // Ignore common abbreviations and multi-dot acronyms (e.g., i.e., Fig., N.V.S., w.r.t.)
         const before = text.slice(Math.max(0, i - 16), i + 1).toLowerCase();
         const tokens = before.split(/\s+/);
         const lastWord = (tokens[tokens.length - 1] || '').replace(/^[(["']+/, '');
@@ -141,16 +152,80 @@ export function splitParagraphWriting(rawParagraph: string): {
         }
       }
 
-      const topic = text.slice(0, i + 1).trim();
-      // Skip ultra-short transitional openers like "Consider Algorithm 1." (< 28 chars)
-      // so the actual claim in the next sentence stays visible in Skeleton Mode.
-      if (topic.length >= 28) {
-        return { topicSentence: topic, supportingText: rest };
+      const candidate = text.slice(start, i + 1).trim();
+      // For the very first sentence, skip ultra-short transitional openers (< 28 chars)
+      if (sentences.length === 0 && candidate.length < 28) {
+        continue;
+      }
+      if (candidate) {
+        sentences.push(candidate);
+        start = i + 1;
       }
     }
   }
 
-  return { topicSentence: text, supportingText: '' };
+  if (start < text.length) {
+    const tail = text.slice(start).trim();
+    if (tail) sentences.push(tail);
+  }
+
+  return sentences.length > 0 ? sentences : [text];
+}
+
+/**
+ * Splits an academic paragraph into its Topic Sentence (1st sentence), Supporting Sentences,
+ * and Concluding Sentence (last sentence when 2+ sentences exist).
+ */
+export function splitParagraphWriting(rawParagraph: string): {
+  topicSentence: string;
+  supportingText: string;
+  concludingSentence?: string;
+} {
+  const sentences = splitIntoSentences(rawParagraph);
+  if (sentences.length === 0) {
+    return { topicSentence: '', supportingText: '' };
+  }
+  const topicSentence = sentences[0];
+  const rest = sentences.slice(1);
+  const supportingText = rest.join(' ');
+  const concludingSentence = rest.length >= 1 ? rest[rest.length - 1] : undefined;
+  return { topicSentence, supportingText, concludingSentence };
+}
+
+/**
+ * Infers a concise Japanese academic section role badge from an English/Japanese heading.
+ */
+export function inferSectionRoleJa(heading: string): string | null {
+  const h = heading.toLowerCase();
+  if (/abstract|概要/.test(h)) return '概要';
+  if (/intro|導入|はじめに/.test(h)) return '導入';
+  if (/related|background|preliminar|背景|関連/.test(h)) return '背景';
+  if (/method|approach|model|architect|formulat|algorithm|pursuit|learning|手法|提案|モデル/.test(h)) return '手法';
+  if (/experiment|eval|result|benchmark|training|setup|ablation|実験|評価|結果/.test(h)) return '実験';
+  if (/discuss|analysis|insight|lesson|考察|分析/.test(h)) return '考察';
+  if (/conclu|limit|future|まとめ|結論/.test(h)) return '結論';
+  if (/appendix|付録/.test(h)) return '付録';
+  return null;
+}
+
+export function formatTableToMarkdown(table: PaperTableData): string {
+  const cols = Math.max(
+    table.headers.length,
+    ...table.rows.map((r) => r.length),
+    1
+  );
+  const esc = (cell: string) => cell.replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim();
+  const headerRow = Array.from({ length: cols }, (_, i) => esc(table.headers[i] || `Col ${i + 1}`));
+  const sepRow = Array.from({ length: cols }, () => '---');
+  const lines = [
+    `| ${headerRow.join(' | ')} |`,
+    `| ${sepRow.join(' | ')} |`,
+  ];
+  for (const row of table.rows) {
+    const cells = Array.from({ length: cols }, (_, i) => esc(row[i] || ''));
+    lines.push(`| ${cells.join(' | ')} |`);
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -207,14 +282,27 @@ export function buildPaperMarkdown(
  */
 export function formatParagraphForMemo(
   paragraph: PaperParagraph,
-  includeSupporting = true
+  includeSupporting = true,
+  options?: { bilingualTemplate?: boolean }
 ): string {
   if (paragraph.kind === 'equation' && paragraph.mathLatex) {
     return ['$$', paragraph.mathLatex, '$$'].join('\n');
   }
   if (paragraph.kind === 'figure') {
-    const prefix = paragraph.label ? `**${paragraph.label}**: ` : '';
-    return `> ${prefix}${paragraph.fullText}`;
+    const parts: string[] = [];
+    const label = paragraph.label || 'Figure';
+    if (paragraph.imageUrls && paragraph.imageUrls.length > 0) {
+      for (const imgUrl of paragraph.imageUrls) {
+        parts.push(`![${label}](${imgUrl})`);
+      }
+    }
+    if (paragraph.tableData) {
+      parts.push(formatTableToMarkdown(paragraph.tableData));
+    }
+    if (paragraph.fullText.trim()) {
+      parts.push(`> **${label}**: ${paragraph.fullText}`);
+    }
+    return parts.join('\n\n');
   }
   if (paragraph.kind === 'proof') {
     const lines = [`### ${paragraph.label || '証明（Proof）'}`];
@@ -224,6 +312,25 @@ export function formatParagraphForMemo(
 
   const prefix = paragraph.label ? `[${paragraph.label}] ` : '';
   const lines = [`## ${prefix}${paragraph.topicSentence}`];
+  if (options?.bilingualTemplate) {
+    lines.push('');
+    lines.push('### 和訳・自分の解釈');
+    lines.push('- 要点（日本語）: ');
+    lines.push(`> [EN Topic] ${paragraph.topicSentence}`);
+    if (paragraph.concludingSentence && paragraph.concludingSentence !== paragraph.topicSentence) {
+      lines.push(`> [EN Conclusion] ${paragraph.concludingSentence}`);
+    }
+    if (
+      includeSupporting &&
+      paragraph.supportingText.trim() &&
+      paragraph.supportingText.trim() !== (paragraph.concludingSentence || '').trim()
+    ) {
+      lines.push('');
+      lines.push(`> [EN Supporting] ${paragraph.supportingText}`);
+    }
+    return lines.join('\n');
+  }
+
   if (includeSupporting && paragraph.supportingText.trim()) {
     const cleanSnippet = paragraph.topicSentence
       .replace(/\$[^$]+\$/g, '')
@@ -286,6 +393,60 @@ function extractDisplayEquation(el: Element): { latex: string; label?: string } 
   return { latex, label: label || undefined };
 }
 
+function resolveFigureImageUrls(el: Element, sourceUrl?: string): string[] {
+  const baseElHref = el.ownerDocument.querySelector('base')?.getAttribute('href')?.trim() || '';
+  const urls: string[] = [];
+  for (const img of Array.from(el.querySelectorAll('img'))) {
+    const rawSrc = (img.getAttribute('src') || '').trim();
+    if (!rawSrc || (rawSrc.startsWith('data:image/svg+xml') && rawSrc.length < 100)) continue;
+    try {
+      let resolved = rawSrc;
+      if (sourceUrl) {
+        if (baseElHref) {
+          const resolvedBase = new URL(baseElHref, sourceUrl).href;
+          resolved = new URL(rawSrc, resolvedBase).href;
+        } else if (/^\d{4}\.\d{4,5}(?:v\d+)?\//.test(rawSrc)) {
+          // arXiv HTML image paths often start with `<arxivId>vN/Figures/...` relative to `/html/`
+          resolved = new URL(rawSrc, sourceUrl).href;
+        } else {
+          const dirBase = sourceUrl.endsWith('/') ? sourceUrl : `${sourceUrl}/`;
+          resolved = new URL(rawSrc, dirBase).href;
+        }
+      }
+      if (/^https?:\/\/|^data:image\//i.test(resolved) && !urls.includes(resolved)) {
+        urls.push(resolved);
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return urls.slice(0, 4);
+}
+
+function extractFigureTableData(el: Element): PaperTableData | undefined {
+  const tableEl = el.querySelector('table.ltx_tabular, table:not(.ltx_eqn_table):not(.ltx_equation):not(.ltx_equationgroup)');
+  if (!tableEl) return undefined;
+
+  const trList = Array.from(tableEl.querySelectorAll('tr'));
+  if (trList.length === 0) return undefined;
+
+  const parsedRows: string[][] = [];
+  for (const tr of trList.slice(0, 24)) {
+    const cells = Array.from(tr.children)
+      .filter((c) => c.tagName === 'TD' || c.tagName === 'TH')
+      .slice(0, 14)
+      .map((cell) => extractInlineTextWithMath(cell));
+    if (cells.some((c) => c.length > 0)) {
+      parsedRows.push(cells);
+    }
+  }
+  if (parsedRows.length === 0) return undefined;
+
+  const headers = parsedRows[0];
+  const rows = parsedRows.slice(1);
+  return { headers, rows };
+}
+
 function formatSectionHeading(rawHeading: string): string {
   // Normalize LaTeXML appendix tags like "-A Properties..." -> "Appendix A Properties..."
   return rawHeading.replace(/^-([A-Z]\d*)\s+/, 'Appendix $1 ').trim();
@@ -340,6 +501,7 @@ export function parseArxivHtmlToStructuredPaper(
         kind: 'paragraph',
         topicSentence: split.topicSentence,
         supportingText: split.supportingText,
+        concludingSentence: split.concludingSentence,
         fullText: absText,
       };
     }
@@ -382,6 +544,7 @@ export function parseArxivHtmlToStructuredPaper(
         label,
         topicSentence: split.topicSentence,
         supportingText: split.supportingText,
+        concludingSentence: split.concludingSentence,
         fullText: full,
       });
     };
@@ -461,25 +624,37 @@ export function parseArxivHtmlToStructuredPaper(
           continue;
         }
 
-        // Figure / Table caption
+        // Figure / Table (inline images, structured tables, and captions)
         if (
           child.tagName === 'FIGURE' ||
           child.classList.contains('ltx_figure') ||
           child.classList.contains('ltx_table')
         ) {
           const captionEl = child.querySelector('figcaption, .ltx_caption');
-          if (captionEl) {
-            const capText = extractInlineTextWithMath(captionEl);
-            if (capText.length >= 12) {
-              const tagMatch = capText.match(/^(Figure|Fig\.|Table|Algorithm)\s*\d+[a-z]?[:.]?\s*/i);
-              const label = tagMatch
-                ? tagMatch[0].replace(/[:.\s]+$/, '')
-                : child.classList.contains('ltx_table')
-                  ? 'Table'
-                  : 'Figure';
-              const cleanCap = tagMatch ? capText.slice(tagMatch[0].length).trim() : capText;
-              pushParagraphText(cleanCap || capText, 'figure', label);
-            }
+          const capText = captionEl ? extractInlineTextWithMath(captionEl) : '';
+          const imageUrls = resolveFigureImageUrls(child, sourceUrl);
+          const tableData = extractFigureTableData(child);
+
+          if (capText.length >= 8 || imageUrls.length > 0 || tableData) {
+            const tagMatch = capText.match(/^(Figure|Fig\.|Table|Algorithm)\s*\d+[a-z]?[:.]?\s*/i);
+            const label = tagMatch
+              ? tagMatch[0].replace(/[:.\s]+$/, '')
+              : child.classList.contains('ltx_table') || tableData
+                ? 'Table'
+                : 'Figure';
+            const cleanCap = tagMatch ? capText.slice(tagMatch[0].length).trim() : capText;
+            const split = splitParagraphWriting(cleanCap || label);
+            blocks.push({
+              id: `s${secIdx}-p${pIdx++}`,
+              kind: 'figure',
+              label,
+              ...(imageUrls.length > 0 ? { imageUrls } : {}),
+              ...(tableData ? { tableData } : {}),
+              topicSentence: split.topicSentence,
+              supportingText: split.supportingText,
+              concludingSentence: split.concludingSentence,
+              fullText: cleanCap || label,
+            });
           }
           continue;
         }
@@ -650,6 +825,7 @@ export function parsePlainTextToStructuredPaper(
       kind: 'paragraph',
       topicSentence: split.topicSentence,
       supportingText: split.supportingText,
+      concludingSentence: split.concludingSentence,
       fullText: block,
     });
   }
