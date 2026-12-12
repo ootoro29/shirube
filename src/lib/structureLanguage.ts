@@ -171,26 +171,27 @@ export function renderStructureSpecToDeckSections(
 
   for (const sec of spec.sections) {
     const resolvedHeading =
-      mode === 'ja'
-        ? sec.headingJa || sec.heading
+      mode === 'en'
+        ? sec.heading
         : mode === 'bilingual' && sec.headingJa && sec.headingJa !== sec.heading
           ? `${sec.headingJa}（${sec.heading}）`
-          : sec.heading;
+          : sec.headingJa || sec.heading;
 
     const claims: ClaimItem[] = [];
     for (const c of sec.claims) {
-      const resolvedTopic =
-        mode === 'ja'
-          ? c.topicJa || c.topic
-          : mode === 'bilingual' && c.topicJa && c.topicJa !== c.topic
-            ? `${c.topicJa} — ${c.topic}`
-            : c.topic;
+      // In `auto` and `ja` modes, prioritize the user's own Japanese summary (`topicJa`) when written
+      const useJapanesePrimary = mode !== 'en' && mode !== 'bilingual' && Boolean(c.topicJa);
+      const resolvedTopic = useJapanesePrimary
+        ? c.topicJa!
+        : mode === 'bilingual' && c.topicJa && c.topicJa !== c.topic
+          ? `${c.topicJa}（${c.topic}）`
+          : c.topic;
 
       const children: NodeItem[] = [];
       const specNotes = c.notes ? [...c.notes] : [];
 
-      // In `ja` mode, if the English original differs from the Japanese summary, preserve the original inside the first note
-      if (mode === 'ja' && c.topicJa && c.topic && c.topic !== c.topicJa) {
+      // When Japanese summary is promoted to topicSentence, preserve the English original inside the first note
+      if (useJapanesePrimary && c.topic && c.topic !== c.topicJa) {
         if (specNotes.length > 0) {
           if (!specNotes[0].content.includes(c.topic)) {
             specNotes[0] = {
@@ -282,29 +283,35 @@ export function buildStructureSpecInterventionPrompt(params: {
 }
 
 /**
- * Builds a focused bilingual reading / translation prompt for a paper paragraph or section.
+ * Builds a friendly, human-readable collaborative reading prompt for a paper paragraph,
+ * equation, or section (keeping technical workspace rules out of the user's sight since
+ * they already live in AGENTS.md / CLAUDE.md).
  */
 export function buildBilingualReadingPrompt(params: {
-  scope: 'paragraph' | 'section';
+  scope: 'paragraph' | 'section' | 'equation';
   heading?: string;
   text: string;
-  mode: 'ja-summary' | 'bilingual-note';
+  mode: 'ja-summary' | 'bilingual-note' | 'intuition';
 }): string {
-  const scopeLabel = params.scope === 'section' ? `セクション「${params.heading || ''}」` : '以下の段落';
-  const taskInstruction =
-    params.mode === 'ja-summary'
-      ? `1. 専門用語（英語表記）を括弧で残しつつ、主張を 1 文の明快な日本語トピックセンテンス（\`## ...\`）に要約する。\n2. 根拠・数式・実験結果のポイントを簡潔な日本語箇条書き（\`### 和訳・解説\`）として \`scratchpad.md\` の末尾へ追記する。`
-      : `和英対訳メモとして、\`## 日本語トピックセンテンス\` の直下に \`### 和英対訳・解説\` を作り、英語原文の重要フレーズと日本語訳・噛み砕いた解説を対応付けて \`scratchpad.md\` の末尾へ追記する。`;
+  const scopeLabel =
+    params.scope === 'section'
+      ? `「${params.heading || 'この節'}」`
+      : params.scope === 'equation'
+        ? 'この数式'
+        : 'この段落';
+
+  const question =
+    params.mode === 'intuition'
+      ? `${scopeLabel}について、各記号の意味と「なぜこういう形・手法になるのか」を直感的にかみ砕いて教えてください（必要ならメモ帳にも追記してください）。`
+      : params.mode === 'bilingual-note'
+        ? `${scopeLabel}を専門用語を残しつつ日本語でかみ砕き、英語の重要表現と対応付けた和英メモとしてメモ帳へ追記してください。`
+        : `${scopeLabel}の主張を 1 文の日本語に要約し、根拠のポイントを箇条書きでかみ砕いて説明してください（メモ帳にも追記してください）。`;
 
   return [
-    `論文の${scopeLabel}を日本語で素早く理解できるよう支援してください。`,
+    question,
     '',
-    '### 出力ルール（`scratchpad.md` へ直接追記）',
-    taskInstruction,
+    '（補足したい疑問があればここに書き足して送信してください）',
     '',
-    '### 原文',
-    '```text',
-    params.text.slice(0, 6000),
-    '```',
+    `> ${params.text.slice(0, 2000).replace(/\n+/g, '\n> ')}`,
   ].join('\n');
 }

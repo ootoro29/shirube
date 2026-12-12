@@ -6,10 +6,17 @@ import {
   Bot,
   Cloud,
   FileEdit,
+  GraduationCap,
   Keyboard,
 } from 'lucide-react';
 
 const GUIDE_CARDS = [
+  {
+    href: '/guide/papers/',
+    title: '論文読解・おすすめ勉強法',
+    desc: 'arXiv / PDF の構造読解、骨格＋結論モード、図表インライン表示、和英メモ、AI を相棒にする勉強サイクル。',
+    icon: GraduationCap,
+  },
   {
     href: '/guide/editing/',
     title: '書く・構造化する',

@@ -311,36 +311,40 @@ export function formatParagraphForMemo(
   }
 
   const prefix = paragraph.label ? `[${paragraph.label}] ` : '';
+  const cleanSnippet = paragraph.topicSentence
+    .replace(/\$[^$]+\$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 22);
   const lines = [`## ${prefix}${paragraph.topicSentence}`];
   if (options?.bilingualTemplate) {
+    const jaHeading = paragraph.label
+      ? `和訳メモ: ${paragraph.label}`
+      : cleanSnippet
+        ? `和訳メモ: ${cleanSnippet}${paragraph.topicSentence.length > 22 ? '…' : ''}`
+        : '和訳メモ';
     lines.push('');
-    lines.push('### 和訳・自分の解釈');
+    lines.push(`### ${jaHeading}`);
     lines.push('- 要点（日本語）: ');
     lines.push(`> [EN Topic] ${paragraph.topicSentence}`);
-    if (paragraph.concludingSentence && paragraph.concludingSentence !== paragraph.topicSentence) {
-      lines.push(`> [EN Conclusion] ${paragraph.concludingSentence}`);
+    const normTopic = paragraph.topicSentence.trim();
+    const normConclusion = (paragraph.concludingSentence || '').trim();
+    const normSupport = paragraph.supportingText.trim();
+    if (normConclusion && normConclusion !== normTopic) {
+      lines.push(`> [EN Conclusion] ${normConclusion}`);
     }
-    if (
-      includeSupporting &&
-      paragraph.supportingText.trim() &&
-      paragraph.supportingText.trim() !== (paragraph.concludingSentence || '').trim()
-    ) {
+    if (includeSupporting && normSupport && normSupport !== normConclusion && normSupport !== normTopic) {
       lines.push('');
-      lines.push(`> [EN Supporting] ${paragraph.supportingText}`);
+      lines.push(`> [EN Supporting] ${normSupport}`);
     }
     return lines.join('\n');
   }
 
   if (includeSupporting && paragraph.supportingText.trim()) {
-    const cleanSnippet = paragraph.topicSentence
-      .replace(/\$[^$]+\$/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 24);
     const noteHeading = paragraph.label
       ? `原文メモ: ${paragraph.label}`
       : cleanSnippet
-        ? `原文メモ: ${cleanSnippet}${paragraph.topicSentence.length > 24 ? '…' : ''}`
+        ? `原文メモ: ${cleanSnippet}${paragraph.topicSentence.length > 22 ? '…' : ''}`
         : '根拠・原文メモ';
     lines.push('');
     lines.push(`### ${noteHeading}`);

@@ -11,6 +11,7 @@ import {
   Bot,
   Cloud,
   FileEdit,
+  GraduationCap,
   Keyboard,
 } from 'lucide-react';
 import ShirubeLogo from './ShirubeLogo';
@@ -29,6 +30,12 @@ export const GUIDE_NAV_ITEMS: GuideNavItem[] = [
     label: 'はじめに',
     shortDesc: '導（Shirube）の考え方と最初の 3 ステップ',
     icon: BookOpen,
+  },
+  {
+    href: '/guide/papers/',
+    label: '論文読解・勉強法',
+    shortDesc: 'パラグラフライティング構造読解、和英メモ、AI と一緒に理解するコツ',
+    icon: GraduationCap,
   },
   {
     href: '/guide/editing/',
