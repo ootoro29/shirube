@@ -35,9 +35,12 @@ import {
   formatTableToMarkdown,
   inferSectionRoleJa,
   parsePlainTextToStructuredPaper,
+  resolveArxivProxyCandidates,
   sanitizeLatexForKatex,
   splitParagraphWriting,
 } from '@/lib/paperReader';
+import { pickLocale } from '@/lib/i18n';
+import { createDemoTransformerReadingEnDocument } from '@/lib/demo';
 
 function makeSampleDoc(): ShirubeDocument {
   return {
@@ -446,4 +449,16 @@ test('v0.22.0: concludingSentence, GFM table export, section role badge, and gen
       )
     );
   }
+});
+
+test('v0.24.0: i18n locale picker, English sample document, and arXiv proxy candidate resolution', () => {
+  assert.equal(pickLocale('ja', '使い方', 'Guide'), '使い方');
+  assert.equal(pickLocale('en', '使い方', 'Guide'), 'Guide');
+
+  const enDemo = createDemoTransformerReadingEnDocument();
+  assert.equal(enDemo.root.title, 'Attention Is All You Need — Reading Note');
+  assert.equal(enDemo.references?.[0]?.arxivId, '1706.03762');
+
+  const candidates = resolveArxivProxyCandidates('http://localhost:3001/');
+  assert.equal(candidates[0], 'http://localhost:3001');
 });

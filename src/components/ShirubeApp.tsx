@@ -4,8 +4,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DeckItem, PaperReference, ShirubeDocument } from '@/types/shirube';
 import {
   DEMO_CALCULUS_ID,
+  DEMO_SPECTRAL_EN_ID,
+  DEMO_TRANSFORMER_EN_ID,
   createDemoCalculusDocument,
   createDemoLinearAlgebraDocument,
+  createDemoSpectralTheoremEnDocument,
+  createDemoTransformerReadingEnDocument,
   createEmptyDocument,
 } from '@/lib/demo';
 import {
@@ -77,7 +81,11 @@ function createSampleCopy(demoId: string): ShirubeDocument {
   const base =
     demoId === DEMO_CALCULUS_ID
       ? createDemoCalculusDocument()
-      : createDemoLinearAlgebraDocument();
+      : demoId === DEMO_SPECTRAL_EN_ID
+        ? createDemoSpectralTheoremEnDocument()
+        : demoId === DEMO_TRANSFORMER_EN_ID
+          ? createDemoTransformerReadingEnDocument()
+          : createDemoLinearAlgebraDocument();
   return {
     ...base,
     id: generateWorkspaceId(),

@@ -28,6 +28,7 @@ import {
   type StructuredPaper,
 } from '@/lib/paperReader';
 import { buildBilingualReadingPrompt } from '@/lib/structureLanguage';
+import { useLocale } from './LocaleProvider';
 
 export interface ReferencePdfTarget {
   title: string;
@@ -57,6 +58,7 @@ export default function PaperReaderPane({
   onAskAgent,
   onClose,
 }: PaperReaderPaneProps) {
+  const { t } = useLocale();
   const detectedArxivId = target.arxivId || extractArxivId(target.url) || undefined;
 
   const [tab, setTab] = useState<ReaderTab>(detectedArxivId ? 'structure' : 'pdf');
@@ -225,7 +227,7 @@ export default function PaperReaderPane({
                   className="inline-flex items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#5C5850] opacity-80 transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] hover:opacity-100 cursor-pointer"
                 >
                   <Sparkles className="h-2.5 w-2.5" />
-                  AI解説
+                  {t('AI解説', 'AI Explain')}
                 </button>
               )}
               <button
@@ -246,7 +248,7 @@ export default function PaperReaderPane({
                 }`}
               >
                 {inMemo ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
-                {inMemo ? 'メモ済' : '$$ メモへ'}
+                {inMemo ? t('メモ済', 'Saved') : t('$$ メモへ', '$$ Memo')}
               </button>
             </div>
           </div>
@@ -397,7 +399,7 @@ export default function PaperReaderPane({
                 className="inline-flex items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#5C5850] opacity-75 transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] hover:opacity-100 cursor-pointer"
               >
                 <Languages className="h-2.5 w-2.5" />
-                AI和訳
+                {t('AI和訳', 'AI Explain')}
               </button>
             )}
             <button
@@ -433,14 +435,14 @@ export default function PaperReaderPane({
             >
               {inMemo ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
               {inMemo
-                ? 'メモ済'
+                ? t('メモ済', 'Saved')
                 : kind === 'figure' && p.tableData
-                  ? '表をメモへ'
+                  ? t('表をメモへ', 'Add Table')
                   : kind === 'figure' && p.imageUrls?.length
-                    ? '図をメモへ'
+                    ? t('図をメモへ', 'Add Figure')
                     : bilingualMode
-                      ? '和英メモ'
-                      : 'メモへ'}
+                      ? t('和英メモ', 'Paraphrase')
+                      : t('メモへ', 'Add')}
             </button>
           </div>
         </div>
@@ -554,7 +556,7 @@ export default function PaperReaderPane({
                   : 'text-[#6E6A63] hover:text-[#1B1A18]'
               }`}
             >
-              構造読解
+              {t('構造読解', 'Structure')}
             </button>
             <button
               type="button"
@@ -612,9 +614,9 @@ export default function PaperReaderPane({
               <div className="inline-flex border border-[#CFC9BC] bg-white p-0.5">
                 {(
                   [
-                    { id: 'skeleton', label: '骨格' },
-                    { id: 'skeleton-conclusion', label: '骨格＋結論' },
-                    { id: 'full', label: '全文' },
+                    { id: 'skeleton', label: t('骨格', 'Skeleton') },
+                    { id: 'skeleton-conclusion', label: t('骨格＋結論', 'Skeleton + End') },
+                    { id: 'full', label: t('全文', 'Full') },
                   ] as const
                 ).map((m) => (
                   <button
@@ -635,7 +637,10 @@ export default function PaperReaderPane({
               <button
                 type="button"
                 onClick={() => setBilingualMode((v) => !v)}
-                title="ON にすると `+ 和英メモ` で英語原文＋日本語要約スロット付きで転送します"
+                title={t(
+                  'ON にすると `+ 和英メモ` で英語原文＋日本語要約スロット付きで転送します',
+                  'When ON, sends a 1-line paraphrase slot alongside the original quote'
+                )}
                 className={`inline-flex items-center gap-1 border px-1.5 py-0.5 transition cursor-pointer ${
                   bilingualMode
                     ? 'border-[#2B4C7E] bg-[#2B4C7E]/10 font-medium text-[#2B4C7E]'
@@ -643,7 +648,7 @@ export default function PaperReaderPane({
                 }`}
               >
                 <Languages className="h-3 w-3" />
-                和英
+                {t('和英', 'Paraphrase')}
               </button>
 
               {paper && (
@@ -656,7 +661,7 @@ export default function PaperReaderPane({
                       : 'border-[#CFC9BC] bg-white text-[#5C5850] hover:border-[#1B1A18]'
                   }`}
                 >
-                  目次 ({paper.sections.length})
+                  {t(`目次 (${paper.sections.length})`, `TOC (${paper.sections.length})`)}
                 </button>
               )}
             </div>
@@ -669,13 +674,16 @@ export default function PaperReaderPane({
                     buildPaperMarkdown(paper.title, paper.sections, {
                       skeletonOnly: true,
                     }),
-                    '論文の骨格（セクション＋各段落の第1文）をメモ帳へ転送しました'
+                    t(
+                      '論文の骨格（セクション＋各段落の第1文）をメモ帳へ転送しました',
+                      'Sent paper skeleton (headings + topic sentences) to scratchpad'
+                    )
                   )
                 }
                 className="inline-flex items-center gap-1 border border-[#2B4C7E] bg-[#2B4C7E] px-2 py-0.5 text-[10.5px] text-white transition hover:bg-[#223D66] cursor-pointer"
               >
                 <Sparkles className="h-3 w-3" />
-                骨格を一括メモ化
+                {t('骨格を一括メモ化', 'Export Skeleton')}
               </button>
             )}
           </div>

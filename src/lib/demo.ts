@@ -4,6 +4,8 @@ import { makeId } from './tree';
 
 export const DEMO_LINEAR_ALGEBRA_ID = 'demo-orthogonal-diagonalization';
 export const DEMO_CALCULUS_ID = 'demo-taylor-theorem';
+export const DEMO_SPECTRAL_EN_ID = 'demo-spectral-theorem-en';
+export const DEMO_TRANSFORMER_EN_ID = 'demo-transformer-reading-en';
 
 export const DEFAULT_MACROS: Record<string, string> = {
   '\\R': '\\mathbb{R}',
@@ -257,6 +259,119 @@ $f(x) = e^x$ のとき $f^{(n)}(c) = e^c \\le e^{|x|}$ であるため、
 $$\\left| R_n(x) \\right| = \\left| \\frac{e^c}{n!} x^n \\right| \\le e^{|x|} \\frac{|x|^n}{n!} \\xrightarrow{n \\to \\infty} 0$$
 
 $\\sin x$ についても $|\\sin^{(n)}(c)| \\le 1$ より同様に $|R_n(x)| \\le \\frac{|x|^n}{n!} \\to 0$ が成り立つ。`,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+export function createDemoSpectralTheoremEnDocument(): ShirubeDocument {
+  return {
+    id: DEMO_SPECTRAL_EN_ID,
+    isDemo: true,
+    updatedAt: new Date().toISOString(),
+    macros: { ...DEFAULT_MACROS },
+    root: {
+      kind: 'deck',
+      id: 'root-la-en',
+      title: 'Orthogonal Diagonalization of Real Symmetric Matrices',
+      subtitle: 'Linear Algebra · Sample',
+      sections: [
+        {
+          id: 'sec-la-en-1',
+          heading: 'Every real symmetric matrix is orthogonally diagonalizable',
+          claims: [
+            {
+              id: 'claim-la-en-1',
+              topicSentence:
+                'Eigenvectors corresponding to distinct eigenvalues of a real symmetric matrix are mutually orthogonal.',
+              keyFormula:
+                '(\\lambda_1 - \\lambda_2)\\langle \\bm{v}_1, \\bm{v}_2 \\rangle = 0 \\implies \\bm{v}_1 \\perp \\bm{v}_2',
+              children: [
+                {
+                  kind: 'node',
+                  id: 'node-la-en-orth',
+                  title: 'Proof of Eigenvector Orthogonality',
+                  status: 'verified',
+                  content: `### Definitions & Assumptions
+- $A \\in \\R^{n \\times n}$ with $A^\\top = A$
+- $\\lambda_1 \\neq \\lambda_2$ are distinct eigenvalues with eigenvectors $\\bm{v}_1, \\bm{v}_2 \\neq \\bm{0}$
+
+### Derivation
+$$\\begin{aligned}
+\\lambda_1 \\langle \\bm{v}_1, \\bm{v}_2 \\rangle &= \\langle A\\bm{v}_1, \\bm{v}_2 \\rangle = (A\\bm{v}_1)^\\top \\bm{v}_2 \\\\
+&= \\bm{v}_1^\\top A^\\top \\bm{v}_2 = \\bm{v}_1^\\top (A\\bm{v}_2) = \\lambda_2 \\langle \\bm{v}_1, \\bm{v}_2 \\rangle
+\\end{aligned}$$
+
+Since $\\lambda_1 - \\lambda_2 \\neq 0$, we conclude $\\langle \\bm{v}_1, \\bm{v}_2 \\rangle = 0$.`,
+                },
+              ],
+            },
+            {
+              id: 'claim-la-en-2',
+              topicSentence:
+                'Stacking orthonormal eigenvectors into $P$ yields $P^\\top A P = \\Lambda$.',
+              keyFormula: 'P^\\top A P = \\operatorname{diag}(\\lambda_1, \\dots, \\lambda_n)',
+              children: [],
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+export function createDemoTransformerReadingEnDocument(): ShirubeDocument {
+  return {
+    id: DEMO_TRANSFORMER_EN_ID,
+    isDemo: true,
+    updatedAt: new Date().toISOString(),
+    macros: { ...DEFAULT_MACROS },
+    references: [
+      {
+        id: 'ref-vaswani2017',
+        citeKey: 'vaswani2017attention',
+        title: 'Attention Is All You Need',
+        authors: ['Ashish Vaswani', 'Noam Shazeer', 'Niki Parmar'],
+        year: '2017',
+        venue: 'NeurIPS',
+        arxivId: '1706.03762',
+        pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+        bibtex:
+          '@inproceedings{vaswani2017attention,\n  title={Attention Is All You Need},\n  author={Vaswani, Ashish and Shazeer, Noam and Parmar, Niki},\n  booktitle={NeurIPS},\n  year={2017},\n  eprint={1706.03762}\n}',
+        addedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    root: {
+      kind: 'deck',
+      id: 'root-tf-en',
+      title: 'Attention Is All You Need — Reading Note',
+      subtitle: 'Paper Study · arXiv:1706.03762',
+      sections: [
+        {
+          id: 'sec-tf-en-1',
+          heading: '1. Motivation & Core Architecture',
+          claims: [
+            {
+              id: 'claim-tf-en-1',
+              topicSentence:
+                'The Transformer eschews recurrence entirely and relies solely on self-attention to model global dependencies in parallel.',
+              keyFormula:
+                '\\mathrm{Attention}(Q, K, V) = \\mathrm{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right) V',
+              children: [
+                {
+                  kind: 'node',
+                  id: 'node-tf-en-scale',
+                  title: 'Why divide by sqrt(d_k)?',
+                  status: 'verified',
+                  content: `### Intuition
+When $d_k$ is large, the dot product $q \\cdot k$ grows in variance proportional to $d_k$, pushing $\\mathrm{softmax}$ into regions with vanishing gradients.
+
+Scaling by $1/\\sqrt{d_k}$ keeps unit variance assuming zero-mean unit-variance components.`,
                 },
               ],
             },
