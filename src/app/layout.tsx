@@ -1,11 +1,12 @@
 import type { Metadata, Viewport } from 'next';
 import 'katex/dist/katex.min.css';
 import './globals.css';
+import { LocaleProvider } from '@/components/LocaleProvider';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://shirube.pages.dev';
-const SITE_TITLE = '導 — Shirube';
+const SITE_TITLE = '導 — Shirube | Structural Study & Paper Reading Studio';
 const SITE_DESCRIPTION =
-  '木構造で論理の骨格（構成）を組み立て、証明・数式・コード・図形をノートとして繋ぐローカルファーストの研究・学習エディタ。Obsidian 連携・AI エージェント・PDF 出力対応。';
+  'Local-first structural study & paper reading studio for Obsidian & local AI agents. 木構造で論理の骨格と詳細ノートを繋ぐ研究・学習エディタ。';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -72,7 +73,7 @@ export default function RootLayout({
   return (
     <html lang="ja">
       <body className="antialiased bg-[#F7F5F0] text-[#1B1A18] selection:bg-[#2B4C7E]/15 selection:text-[#1B1A18]">
-        {children}
+        <LocaleProvider>{children}</LocaleProvider>
       </body>
     </html>
   );

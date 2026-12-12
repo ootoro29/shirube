@@ -17,7 +17,13 @@ import {
   User,
 } from 'lucide-react';
 import type { ShirubeDocument } from '@/types/shirube';
-import { DEMO_CALCULUS_ID, DEMO_LINEAR_ALGEBRA_ID } from '@/lib/demo';
+import {
+  DEMO_CALCULUS_ID,
+  DEMO_LINEAR_ALGEBRA_ID,
+  DEMO_SPECTRAL_EN_ID,
+  DEMO_TRANSFORMER_EN_ID,
+} from '@/lib/demo';
+import { useLocale } from './LocaleProvider';
 import { formatBytes, type CloudAccountState } from '@/lib/cloudAccount';
 import type { ShirubeFeatureConfig } from '@/lib/features';
 import { computeTreeStats } from '@/lib/tree';
@@ -84,6 +90,7 @@ export default function LauncherView({
   onImportDirectory,
   onImportDataTransfer,
 }: LauncherViewProps) {
+  const { locale, toggleLocale, t } = useLocale();
   const [newTitle, setNewTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -173,17 +180,33 @@ export default function LauncherView({
       <div className="mx-auto max-w-4xl px-4 py-8 sm:px-10 sm:py-12">
         {/* Clean Minimal Masthead */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#CFC9BC] pb-6">
-          <h1 className="flex items-center">
-            <ShirubeLogo size="md" showWordmark />
-          </h1>
+          <div>
+            <h1 className="flex items-center">
+              <ShirubeLogo size="md" showWordmark />
+            </h1>
+            <p className="mt-1 text-[11px] text-[#8F8A80]">
+              {t(
+                '木構造で論理の骨格と詳細ノートを繋ぐ、研究・学習エディタ',
+                'Structural Study & Paper Reading Studio for Obsidian & Local AI Agents'
+              )}
+            </p>
+          </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleLocale}
+              title={t('英語表示に切り替え', 'Switch to Japanese UI')}
+              className="inline-flex items-center gap-1 border border-[#CFC9BC] bg-[#FAF9F6] px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#2B4C7E] transition hover:border-[#2B4C7E] hover:bg-white cursor-pointer"
+            >
+              {locale === 'ja' ? 'JA / EN' : 'EN / JA'}
+            </button>
             <a
               href="/guide/"
               className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18]"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>使い方</span>
+              <span>{t('使い方', 'Guide')}</span>
             </a>
             <input
               ref={dirInputRef}
@@ -206,7 +229,7 @@ export default function LauncherView({
               className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
             >
               <Cloud className="h-3.5 w-3.5 text-[#2B4C7E]" />
-              外部連携
+              {t('外部連携', 'Sync & Vault')}
             </button>
             <button
               type="button"
@@ -214,7 +237,7 @@ export default function LauncherView({
               className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-xs text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              ディレクトリ
+              {t('ディレクトリ', 'Folder')}
             </button>
             <button
               type="button"
@@ -231,7 +254,7 @@ export default function LauncherView({
                 className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-[#FAF9F6] px-3 py-1.5 text-xs text-[#1B1A18] transition hover:border-[#1B1A18] cursor-pointer"
               >
                 <User className="h-3.5 w-3.5 text-[#2B4C7E]" />
-                {account.user ? account.user.name : 'ログイン'}
+                {account.user ? account.user.name : t('ログイン', 'Sign in')}
               </button>
             )}
           </div>
@@ -244,7 +267,10 @@ export default function LauncherView({
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="新しい文書のタイトルを入力..."
+              placeholder={t(
+                '新しい文書のタイトルを入力...',
+                'Enter a new document title...'
+              )}
               className="w-full border-b border-[#CFC9BC] bg-transparent px-1 py-2 text-sm text-[#1B1A18] placeholder:text-[#9E9990] focus:border-[#1B1A18] focus:outline-none"
             />
             <button
@@ -252,7 +278,7 @@ export default function LauncherView({
               className="inline-flex shrink-0 items-center gap-1.5 border border-[#1B1A18] bg-[#1B1A18] px-4 py-2 text-xs font-medium text-[#FAF9F6] transition hover:bg-[#33312D] cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              新規作成
+              {t('新規作成', 'Create')}
             </button>
           </form>
 
@@ -261,7 +287,7 @@ export default function LauncherView({
             <button
               type="button"
               onClick={() => {
-                onCreateDocument(newTitle.trim() || '勉強メモ', {
+                onCreateDocument(newTitle.trim() || t('勉強メモ', 'Study Scratchpad'), {
                   startMode: 'scratchpad',
                 });
                 setNewTitle('');
@@ -269,12 +295,12 @@ export default function LauncherView({
               className="inline-flex items-center gap-1.5 border border-[#2B4C7E]/40 bg-white px-3 py-1.5 text-[#2B4C7E] transition hover:border-[#2B4C7E] hover:bg-[#2B4C7E]/5 cursor-pointer"
             >
               <StickyNote className="h-3.5 w-3.5" />
-              メモ帳から気楽に始める
+              {t('メモ帳から気楽に始める', 'Start with Scratchpad')}
             </button>
             <button
               type="button"
               onClick={() => {
-                onCreateDocument(newTitle.trim() || '論文ノート', {
+                onCreateDocument(newTitle.trim() || t('論文ノート', 'Paper Note'), {
                   startMode: 'paper',
                 });
                 setNewTitle('');
@@ -282,10 +308,13 @@ export default function LauncherView({
               className="inline-flex items-center gap-1.5 border border-[#CFC9BC] bg-white px-3 py-1.5 text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
             >
               <BookMarked className="h-3.5 w-3.5 text-[#2C5E47]" />
-              論文 PDF / arXiv から始める
+              {t('論文 PDF / arXiv から始める', 'Read Paper (arXiv / PDF)')}
             </button>
             <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
-              まずは雑にメモして、あとから選択範囲だけ機械的に構造化できます
+              {t(
+                'まずは雑にメモして、あとから選択範囲だけ機械的に構造化できます',
+                'Jot rough notes first, then deterministically convert any selection into a structured tree.'
+              )}
             </span>
           </div>
 
@@ -298,7 +327,7 @@ export default function LauncherView({
         <section className="py-8">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8F8A80]">
-              保存済みの文書 ({documents.length})
+              {t(`保存済みの文書 (${documents.length})`, `Saved Documents (${documents.length})`)}
             </h2>
             <div className="flex items-center gap-3">
               {documents.length > 0 && (
@@ -308,26 +337,32 @@ export default function LauncherView({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="文書を検索..."
+                    placeholder={t('文書を検索...', 'Search documents...')}
                     className="w-36 bg-transparent text-xs text-[#1B1A18] placeholder:text-[#9E9990] focus:outline-none sm:w-48"
                   />
                 </div>
               )}
               <span className="hidden text-[11px] text-[#8F8A80] sm:inline">
-                IndexedDB 自動保存
+                {t('IndexedDB 自動保存', 'Auto-saved in IndexedDB')}
               </span>
             </div>
           </div>
 
           {loading ? (
-            <p className="py-6 text-xs text-[#8F8A80]">読み込み中...</p>
+            <p className="py-6 text-xs text-[#8F8A80]">{t('読み込み中...', 'Loading...')}</p>
           ) : documents.length === 0 ? (
             <p className="border-t border-[#E6E2D8] py-6 text-xs text-[#8F8A80]">
-              保存済みの文書はまだありません。ディレクトリや ZIP のドロップでも読み込めます。
+              {t(
+                '保存済みの文書はまだありません。ディレクトリや ZIP のドロップでも読み込めます。',
+                'No saved documents yet. You can also drop a folder, .shirube, or ZIP archive here.'
+              )}
             </p>
           ) : filteredDocuments.length === 0 ? (
             <p className="border-t border-[#E6E2D8] py-6 text-xs text-[#8F8A80]">
-              「{searchQuery}」に一致する文書はありません。
+              {t(
+                `「${searchQuery}」に一致する文書はありません。`,
+                `No documents match "${searchQuery}".`
+              )}
             </p>
           ) : (
             <ul className="divide-y divide-[#E6E2D8] border-t border-b border-[#E6E2D8]">
@@ -412,23 +447,37 @@ export default function LauncherView({
         <section className="pt-2 pb-12">
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8F8A80]">
-              サンプル文書
+              {t('サンプル文書', 'Sample Documents')}
             </h2>
           </div>
 
           <ul className="divide-y divide-[#E6E2D8] border-t border-b border-[#E6E2D8]">
-            {[
-              {
-                id: DEMO_LINEAR_ALGEBRA_ID,
-                title: '実対称行列の直交対角化定理',
-                desc: '線形代数',
-              },
-              {
-                id: DEMO_CALCULUS_ID,
-                title: 'テイラーの定理とマクローリン展開',
-                desc: '微分積分学',
-              },
-            ].map((sample) => (
+            {(locale === 'en'
+              ? [
+                  {
+                    id: DEMO_TRANSFORMER_EN_ID,
+                    title: 'Attention Is All You Need — Reading Note',
+                    desc: 'Paper Study · arXiv:1706.03762',
+                  },
+                  {
+                    id: DEMO_SPECTRAL_EN_ID,
+                    title: 'Orthogonal Diagonalization of Real Symmetric Matrices',
+                    desc: 'Linear Algebra',
+                  },
+                ]
+              : [
+                  {
+                    id: DEMO_LINEAR_ALGEBRA_ID,
+                    title: '実対称行列の直交対角化定理',
+                    desc: '線形代数',
+                  },
+                  {
+                    id: DEMO_CALCULUS_ID,
+                    title: 'テイラーの定理とマクローリン展開',
+                    desc: '微分積分学',
+                  },
+                ]
+            ).map((sample) => (
               <li key={sample.id}>
                 <button
                   type="button"

@@ -115,6 +115,7 @@ import ImageGallery from './ImageGallery';
 import MacroModal from './MacroModal';
 import MarkdownPreview from './MarkdownPreview';
 import PaperReaderPane, { type ReferencePdfTarget } from './PaperReaderPane';
+import { useLocale } from './LocaleProvider';
 import PrintPreviewModal from './PrintPreviewModal';
 import QuickSearchModal from './QuickSearchModal';
 import ShareModal from './ShareModal';
@@ -999,6 +1000,7 @@ export default function DocumentEditorView({
   const [showNoteAiMenu, setShowNoteAiMenu] = useState(false);
   const [showConversionHistory, setShowConversionHistory] = useState(false);
   const [scratchpadHasSelection, setScratchpadHasSelection] = useState(false);
+  const { locale, setLocale, t } = useLocale();
   const [scratchpadPreviewTab, setScratchpadPreviewTab] = useState<'markdown' | 'structure' | 'spec'>('markdown');
   const [scratchpadReaderPane, setScratchpadReaderPane] = useState<'write' | 'preview'>('write');
   const [structureLangMode, setStructureLangMode] = useState<StructureLanguageMode>('auto');
@@ -2536,7 +2538,7 @@ export default function DocumentEditorView({
                   : 'text-[#6E6A63] hover:text-[#1B1A18]'
               }`}
             >
-              全体
+              {t('全体', 'Overview')}
             </button>
             <button
               type="button"
@@ -2550,7 +2552,7 @@ export default function DocumentEditorView({
                   : 'text-[#6E6A63] hover:text-[#1B1A18]'
               }`}
             >
-              ノート
+              {t('ノート', 'Notes')}
             </button>
             <button
               type="button"
@@ -2564,7 +2566,7 @@ export default function DocumentEditorView({
                   : 'text-[#6E6A63] hover:text-[#1B1A18]'
               }`}
             >
-              メモ帳
+              {t('メモ帳', 'Scratchpad')}
               {document.scratchpad?.trim() && (
                 <span className="h-1.5 w-1.5 rounded-full bg-[#2B4C7E]" />
               )}
@@ -2579,7 +2581,7 @@ export default function DocumentEditorView({
             className="inline-flex items-center gap-1.5 border border-[#E6E2D8] bg-white px-2 py-0.5 text-[11px] text-[#5C5850] transition hover:border-[#1B1A18] hover:text-[#1B1A18] cursor-pointer"
           >
             <Search className="h-3 w-3" />
-            <span className="hidden sm:inline">検索</span>
+            <span className="hidden sm:inline">{t('検索', 'Search')}</span>
             <kbd className="hidden font-mono text-[9.5px] text-[#9E9990] md:inline">
               {fk({ mod: true, key: 'K' })}
             </kbd>
@@ -2596,7 +2598,7 @@ export default function DocumentEditorView({
             }`}
           >
             <GitBranch className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">木構造</span>
+            <span className="hidden sm:inline">{t('木構造', 'Tree')}</span>
           </button>
 
           <button
@@ -2606,7 +2608,7 @@ export default function DocumentEditorView({
             className="inline-flex items-center gap-1.5 text-[#5C5850] transition hover:text-[#1B1A18] cursor-pointer"
           >
             <Presentation className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">スライド</span>
+            <span className="hidden sm:inline">{t('スライド', 'Slides')}</span>
           </button>
 
           <button
@@ -2625,7 +2627,9 @@ export default function DocumentEditorView({
           >
             <Bot className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">
-              {linkedDirHandle && liveSync.enabled ? 'AI同期中' : 'AIチャット'}
+              {linkedDirHandle && liveSync.enabled
+                ? t('AI同期中', 'AI Sync')
+                : t('AIチャット', 'AI Chat')}
             </span>
           </button>
 
@@ -2685,6 +2689,35 @@ export default function DocumentEditorView({
                         className="px-1.5 py-0.5 hover:text-[#1B1A18] disabled:opacity-30 cursor-pointer"
                       >
                         <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick UI Language Switcher (JA / EN) */}
+                  <div className="flex items-center justify-between border-b border-[#ECE8DF] px-2 py-1.5 text-[11px] text-[#6E6A63]">
+                    <span>{t('表示言語', 'Language')}</span>
+                    <div className="inline-flex items-center border border-[#E6E2D8] bg-[#FAF9F6] text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setLocale('ja')}
+                        className={`px-2 py-0.5 transition cursor-pointer ${
+                          locale === 'ja'
+                            ? 'bg-white font-semibold text-[#1B1A18]'
+                            : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                        }`}
+                      >
+                        JA
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocale('en')}
+                        className={`border-l border-[#E6E2D8] px-2 py-0.5 transition cursor-pointer ${
+                          locale === 'en'
+                            ? 'bg-white font-semibold text-[#1B1A18]'
+                            : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                        }`}
+                      >
+                        EN
                       </button>
                     </div>
                   </div>
@@ -2815,7 +2848,7 @@ export default function DocumentEditorView({
               className="inline-flex items-center gap-1 border border-[#1B1A18] bg-[#1B1A18] px-3 py-1 text-xs text-[#FAF9F6] transition hover:bg-[#33312D] cursor-pointer"
             >
               <Download className="h-3 w-3" />
-              <span>出力</span>
+              <span>{t('出力', 'Export')}</span>
               <ChevronDown className="h-3 w-3 opacity-80" />
             </button>
 

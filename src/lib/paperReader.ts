@@ -846,32 +846,67 @@ export function parsePlainTextToStructuredPaper(
   };
 }
 
+export function resolveArxivProxyCandidates(bridgeUrl = 'http://localhost:3001'): string[] {
+  const candidates: string[] = [];
+  const add = (url?: string | null) => {
+    const clean = (url || '').trim().replace(/\/+$/, '');
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+  add(bridgeUrl);
+  const envProxy =
+    typeof process !== 'undefined' ? process.env.NEXT_PUBLIC_ARXIV_PROXY_URL : undefined;
+  add(envProxy);
+  if (typeof window !== 'undefined') {
+    try {
+      add(window.localStorage.getItem('shirube:arxivProxyUrl'));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return candidates;
+}
+
 /**
  * Fetches arXiv semantic HTML via the local Shirube Bridge (`/api/arxiv-html?id=...`)
- * and parses it into a Paragraph-Writing StructuredPaper.
+ * with automatic fallback to a configured Cloudflare Worker proxy (`NEXT_PUBLIC_ARXIV_PROXY_URL`),
+ * then parses it into a Paragraph-Writing StructuredPaper.
  */
 export async function fetchArxivStructuredPaper(
   arxivId: string,
   fallbackTitle: string,
   bridgeUrl = 'http://localhost:3001'
 ): Promise<StructuredPaper> {
-  const cleanUrl = bridgeUrl.replace(/\/+$/, '');
-  const res = await fetch(
-    `${cleanUrl}/api/arxiv-html?id=${encodeURIComponent(arxivId)}`
-  );
-  const data = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    html?: string;
-    sourceUrl?: string;
-    error?: string;
-  };
-  if (!res.ok || !data.ok || !data.html) {
-    throw new Error(
-      data.error ||
-        `arXiv:${arxivId} の HTML 版を取得できませんでした（古い論文や未対応論文の場合は PDF 表示またはテキスト貼り付けをご利用ください）。`
-    );
+  const endpoints = resolveArxivProxyCandidates(bridgeUrl);
+  let lastError = '';
+
+  for (const base of endpoints) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const res = await fetch(
+        `${base}/api/arxiv-html?id=${encodeURIComponent(arxivId)}`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timer);
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        html?: string;
+        sourceUrl?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok && data.html) {
+        return parseArxivHtmlToStructuredPaper(data.html, fallbackTitle, data.sourceUrl);
+      }
+      if (data.error) lastError = data.error;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
   }
-  return parseArxivHtmlToStructuredPaper(data.html, fallbackTitle, data.sourceUrl);
+
+  throw new Error(
+    lastError ||
+      `arXiv:${arxivId} の HTML 版を取得できませんでした（ローカルブリッジ起動または Cloudflare Worker プロキシ設定、もしくは PDF 表示・テキスト貼り付けをご利用ください）。`
+  );
 }
 
 /**
