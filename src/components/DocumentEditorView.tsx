@@ -95,6 +95,13 @@ import {
   convertMarkdownMemoToSections,
   type StudyAssistAction,
 } from '@/lib/scratchpadStructurer';
+import {
+  buildStructureSpecInterventionPrompt,
+  formatStructureSpec,
+  parseStructureSpec,
+  renderStructureSpecToDeckSections,
+  type StructureLanguageMode,
+} from '@/lib/structureLanguage';
 import AgentBridgeModal, { type LiveSyncState } from './AgentBridgeModal';
 import AgentChatPopup from './AgentChatPopup';
 import AttachDeckModal from './AttachDeckModal';
@@ -992,7 +999,10 @@ export default function DocumentEditorView({
   const [showNoteAiMenu, setShowNoteAiMenu] = useState(false);
   const [showConversionHistory, setShowConversionHistory] = useState(false);
   const [scratchpadHasSelection, setScratchpadHasSelection] = useState(false);
-  const [scratchpadPreviewTab, setScratchpadPreviewTab] = useState<'markdown' | 'structure'>('markdown');
+  const [scratchpadPreviewTab, setScratchpadPreviewTab] = useState<'markdown' | 'structure' | 'spec'>('markdown');
+  const [structureLangMode, setStructureLangMode] = useState<StructureLanguageMode>('auto');
+  const [customSpecDraft, setCustomSpecDraft] = useState<string | null>(null);
+  const [customSpecError, setCustomSpecError] = useState<string | null>(null);
   const conversionUndoSnapshotsRef = useRef<Record<string, ShirubeDocument>>({});
   const [showNoteSidebar, setShowNoteSidebar] = useState(true);
   const [noteSidebarQuery, setNoteSidebarQuery] = useState('');
@@ -1353,8 +1363,14 @@ export default function DocumentEditorView({
     () =>
       convertMarkdownMemoToSections(document.scratchpad ?? '', {
         defaultSectionHeading: currentDeck.title || 'メモからの構成',
+        languageMode: structureLangMode,
       }),
-    [document.scratchpad, currentDeck.title]
+    [document.scratchpad, currentDeck.title, structureLangMode]
+  );
+
+  const generatedSpecJson = useMemo(
+    () => formatStructureSpec(liveScratchpadStructure.spec),
+    [liveScratchpadStructure.spec]
   );
 
   const handleCloseReferencePdf = () => {
@@ -1852,7 +1868,10 @@ export default function DocumentEditorView({
 
     const { sections: newSections, stats } = convertMarkdownMemoToSections(
       range.text,
-      { defaultSectionHeading: currentDeck.title || 'メモからの構成' }
+      {
+        defaultSectionHeading: currentDeck.title || 'メモからの構成',
+        languageMode: structureLangMode,
+      }
     );
     if (newSections.length === 0) {
       notify('変換できる内容が見つかりませんでした');
@@ -1922,6 +1941,81 @@ export default function DocumentEditorView({
     }));
     setShowConversionHistory(false);
     notify('変換前の状態へ戻しました');
+  };
+
+  const handleApplyStructureSpecJson = () => {
+    const rawJson = customSpecDraft ?? generatedSpecJson;
+    const parsed = parseStructureSpec(rawJson);
+    if (!parsed.ok) {
+      setCustomSpecError(parsed.error);
+      return;
+    }
+    setCustomSpecError(null);
+    const { sections: newSections, stats } = renderStructureSpecToDeckSections(
+      parsed.spec,
+      { languageMode: structureLangMode }
+    );
+    if (newSections.length === 0) {
+      setCustomSpecError('適用可能なセクションまたは項目が含まれていません。');
+      return;
+    }
+
+    const recordId = makeId('conv');
+    const beforeSnapshot = structuredClone(document);
+    conversionUndoSnapshotsRef.current[recordId] = beforeSnapshot;
+    setUndoStack((prev) => [...prev.slice(-39), beforeSnapshot]);
+    setRedoStack([]);
+
+    const isSingleBlankSection =
+      currentDeck.sections.length === 1 &&
+      !currentDeck.sections[0].heading.trim() &&
+      currentDeck.sections[0].claims.length === 1 &&
+      !currentDeck.sections[0].claims[0].topicSentence.trim() &&
+      !currentDeck.sections[0].claims[0].keyFormula.trim() &&
+      currentDeck.sections[0].claims[0].children.length === 0;
+
+    const record = {
+      id: recordId,
+      timestamp: new Date().toISOString(),
+      mode: 'mechanical' as const,
+      scope: 'full' as const,
+      sourcePreview: `[構造仕様 JSON] ${parsed.spec.sections.map((s) => s.heading).join(', ').slice(0, 65)}`,
+      addedSections: stats.sections,
+      addedClaims: stats.claims,
+      addedNotes: stats.notes,
+    };
+
+    onChangeDocument((prev) => ({
+      ...prev,
+      scratchpadHistory: [record, ...(prev.scratchpadHistory ?? [])].slice(0, 20),
+      updatedAt: new Date().toISOString(),
+      root: updateDeckById(prev.root, currentDeck.id, (d) => ({
+        ...d,
+        sections: isSingleBlankSection
+          ? newSections
+          : [...d.sections, ...newSections],
+      })),
+    }));
+    setCustomSpecDraft(null);
+    setFocusMode('normal');
+    notify(
+      `構造仕様から ${stats.sections} 節・${stats.claims} 項目・${stats.notes} ノートを適用しました`
+    );
+  };
+
+  const handleInterveneStructureSpecWithAi = (
+    goal: 'refine-ja' | 'bilingual' | 'reorganize'
+  ) => {
+    const rawJson = customSpecDraft ?? generatedSpecJson;
+    const parsed = parseStructureSpec(rawJson);
+    const spec = parsed.ok ? parsed.spec : liveScratchpadStructure.spec;
+    const prompt = buildStructureSpecInterventionPrompt({
+      spec,
+      goal,
+      paperTitle: currentDeck.title || document.root.title,
+    });
+    setAgentInitialDraft(prompt);
+    setShowAgentChat(true);
   };
 
   const triggerStudyAssist = (
@@ -2868,6 +2962,10 @@ export default function DocumentEditorView({
             target={referencePdf}
             macros={document.macros}
             onAppendToMemo={handleAppendSnippetToMemo}
+            onAskAgent={(prompt) => {
+              setAgentInitialDraft(prompt);
+              setShowAgentChat(true);
+            }}
             onClose={handleCloseReferencePdf}
           />
         )}
@@ -3123,7 +3221,7 @@ export default function DocumentEditorView({
 
               {/* Right Pane: Toggle between Markdown Preview & Live Structure Preview */}
               <div className="flex min-h-0 flex-col bg-[#FAF9F6]">
-                <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-4 py-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-4 py-1.5 text-[11px]">
                   <div className="inline-flex border border-[#E6E2D8] bg-[#FAF9F6] p-0.5 text-[10.5px]">
                     <button
                       type="button"
@@ -3134,7 +3232,7 @@ export default function DocumentEditorView({
                           : 'text-[#6E6A63] hover:text-[#1B1A18]'
                       }`}
                     >
-                      Markdown プレビュー
+                      Markdown
                     </button>
                     <button
                       type="button"
@@ -3147,14 +3245,43 @@ export default function DocumentEditorView({
                     >
                       構造プレビュー
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomSpecError(null);
+                        setScratchpadPreviewTab('spec');
+                      }}
+                      className={`px-2 py-0.5 transition cursor-pointer ${
+                        scratchpadPreviewTab === 'spec'
+                          ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
+                          : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                      }`}
+                    >
+                      構造仕様 (JSON)
+                    </button>
                   </div>
-                  {liveScratchpadStructure.stats.claims > 0 && (
-                    <span className="font-mono text-[10px] text-[#6E6A63]">
-                      変換予定: {liveScratchpadStructure.stats.sections} 節 ·{' '}
-                      {liveScratchpadStructure.stats.claims} 項目 ·{' '}
-                      {liveScratchpadStructure.stats.notes} ノート
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="変換言語モード"
+                      value={structureLangMode}
+                      onChange={(e) =>
+                        setStructureLangMode(e.target.value as StructureLanguageMode)
+                      }
+                      className="border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#5C5850] focus:border-[#2B4C7E] focus:outline-none"
+                    >
+                      <option value="auto">言語: 自動</option>
+                      <option value="ja">日本語優先</option>
+                      <option value="bilingual">和英併記</option>
+                      <option value="en">英語原文</option>
+                    </select>
+                    {liveScratchpadStructure.stats.claims > 0 && (
+                      <span className="font-mono text-[10px] text-[#6E6A63]">
+                        {liveScratchpadStructure.stats.sections}節·
+                        {liveScratchpadStructure.stats.claims}項·
+                        {liveScratchpadStructure.stats.notes}ノート
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div
@@ -3162,7 +3289,71 @@ export default function DocumentEditorView({
                   style={{ zoom: `${zoomPercent}%` }}
                   className="min-h-0 flex-1 overflow-y-auto p-6"
                 >
-                  {!document.scratchpad?.trim() ? (
+                  {scratchpadPreviewTab === 'spec' ? (
+                    <div className="flex h-full min-h-[260px] flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[#5C5850]">
+                          汎用構造言語（<code className="font-mono text-[10.5px]">shirube-structure/v1</code>）— 手編集・AI 介入が可能
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleInterveneStructureSpecWithAi('refine-ja')}
+                            className="border border-[#2B4C7E]/40 bg-white px-2 py-0.5 text-[10.5px] text-[#2B4C7E] hover:border-[#2B4C7E] cursor-pointer"
+                          >
+                            AIで日本語化
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleInterveneStructureSpecWithAi('bilingual')}
+                            className="border border-[#2B4C7E]/40 bg-white px-2 py-0.5 text-[10.5px] text-[#2B4C7E] hover:border-[#2B4C7E] cursor-pointer"
+                          >
+                            AIで和英対訳
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleInterveneStructureSpecWithAi('reorganize')}
+                            className="border border-[#2B4C7E]/40 bg-white px-2 py-0.5 text-[10.5px] text-[#2B4C7E] hover:border-[#2B4C7E] cursor-pointer"
+                          >
+                            AIで構造再編
+                          </button>
+                          {customSpecDraft !== null && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomSpecDraft(null);
+                                setCustomSpecError(null);
+                              }}
+                              className="border border-[#CFC9BC] bg-white px-2 py-0.5 text-[10.5px] text-[#6E6A63] hover:text-[#1B1A18] cursor-pointer"
+                            >
+                              自動生成へ戻す
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleApplyStructureSpecJson}
+                            className="border border-[#1B1A18] bg-[#1B1A18] px-2.5 py-0.5 text-[10.5px] text-white hover:bg-[#33312D] cursor-pointer"
+                          >
+                            仕様から構成へ適用
+                          </button>
+                        </div>
+                      </div>
+                      {customSpecError && (
+                        <div className="border border-[#9B2C2C]/30 bg-[#FFF5F5] px-2.5 py-1.5 text-[11px] text-[#9B2C2C]">
+                          {customSpecError}
+                        </div>
+                      )}
+                      <textarea
+                        value={customSpecDraft ?? generatedSpecJson}
+                        onChange={(e) => {
+                          setCustomSpecDraft(e.target.value);
+                          setCustomSpecError(null);
+                        }}
+                        spellCheck={false}
+                        className="min-h-[240px] flex-1 resize-none border border-[#CFC9BC] bg-white p-3 font-mono text-[11px] leading-relaxed text-[#1B1A18] focus:border-[#2B4C7E] focus:outline-none"
+                      />
+                    </div>
+                  ) : !document.scratchpad?.trim() ? (
                     <p className="text-xs text-[#8F8A80]">
                       左ペインに入力すると、ここに数式・Markdown・変換後の構造プレビューがリアルタイム表示されます。
                     </p>

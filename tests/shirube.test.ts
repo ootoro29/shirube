@@ -26,7 +26,14 @@ import {
 } from '@/lib/citations';
 import { convertMarkdownMemoToSections } from '@/lib/scratchpadStructurer';
 import {
+  formatStructureSpec,
+  parseStructureSpec,
+  renderStructureSpecToDeckSections,
+} from '@/lib/structureLanguage';
+import {
   formatParagraphForMemo,
+  formatTableToMarkdown,
+  inferSectionRoleJa,
   parsePlainTextToStructuredPaper,
   sanitizeLatexForKatex,
   splitParagraphWriting,
@@ -370,4 +377,73 @@ test('dogfooding regressions: post-note $$ formula preservation, unique note tit
   );
   assert.equal(pdfParsed.sections.length, 1);
   assert.equal(pdfParsed.sections[0].heading, '概要・導入');
+});
+
+test('v0.22.0: concludingSentence, GFM table export, section role badge, and generic Structure DSL bilingual round-trip', () => {
+  // 1. Concluding sentence extraction for Experiments paragraphs
+  const expPara =
+    'In Table 3 rows (A), we vary the number of attention heads. We keep computation constant across settings. While single-head attention is 0.9 BLEU worse, too many heads also degrade quality.';
+  const split = splitParagraphWriting(expPara);
+  assert.equal(
+    split.topicSentence,
+    'In Table 3 rows (A), we vary the number of attention heads.'
+  );
+  assert.equal(
+    split.concludingSentence,
+    'While single-head attention is 0.9 BLEU worse, too many heads also degrade quality.'
+  );
+
+  // 2. Table -> GFM Markdown + role badge
+  const mdTable = formatTableToMarkdown({
+    headers: ['Model', 'BLEU'],
+    rows: [['Transformer (base)', '27.3'], ['Transformer (big)', '28.4']],
+  });
+  assert.ok(mdTable.includes('| Model | BLEU |'));
+  assert.ok(mdTable.includes('| Transformer (big) | 28.4 |'));
+  assert.equal(inferSectionRoleJa('6 Experiments'), '実験');
+  assert.equal(inferSectionRoleJa('3 Model Architecture'), '手法');
+
+  // 3. Generic Structure DSL (`shirube-structure/v1`) compile -> JSON -> edit -> bilingual render
+  const bilingualMemo = [
+    '# 3.2.1 Scaled Dot-Product Attention',
+    '## We compute the dot products of the query with all keys.',
+    '$$',
+    '\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V',
+    '$$',
+    '### 和訳・自分の解釈',
+    '- 要点（日本語）: クエリとキーの内積をスケーリングして重み付け和をとる。',
+  ].join('\n');
+
+  const compiled = convertMarkdownMemoToSections(bilingualMemo, { languageMode: 'ja' });
+  assert.equal(compiled.spec.specVersion, 'shirube-structure/v1');
+  assert.equal(
+    compiled.sections[0].claims[0].topicSentence,
+    'クエリとキーの内積をスケーリングして重み付け和をとる。'
+  );
+  // Original English topic sentence preserved inside note in `ja` mode
+  const firstChild = compiled.sections[0].claims[0].children[0];
+  assert.equal(firstChild.kind, 'node');
+  if (firstChild.kind === 'node') {
+    assert.ok(firstChild.content.includes('[Original] We compute the dot products'));
+  }
+
+  // Round-trip JSON editing (human or AI intervention)
+  const jsonText = formatStructureSpec(compiled.spec);
+  const parsed = parseStructureSpec(jsonText);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    parsed.spec.sections[0].headingJa = 'スケール化内積アテンション';
+    const renderedBi = renderStructureSpecToDeckSections(parsed.spec, {
+      languageMode: 'bilingual',
+    });
+    assert.equal(
+      renderedBi.sections[0].heading,
+      'スケール化内積アテンション（3.2.1 Scaled Dot-Product Attention）'
+    );
+    assert.ok(
+      renderedBi.sections[0].claims[0].topicSentence.includes(
+        'クエリとキーの内積をスケーリングして重み付け和をとる。'
+      )
+    );
+  }
 });
