@@ -1000,6 +1000,7 @@ export default function DocumentEditorView({
   const [showConversionHistory, setShowConversionHistory] = useState(false);
   const [scratchpadHasSelection, setScratchpadHasSelection] = useState(false);
   const [scratchpadPreviewTab, setScratchpadPreviewTab] = useState<'markdown' | 'structure' | 'spec'>('markdown');
+  const [scratchpadReaderPane, setScratchpadReaderPane] = useState<'write' | 'preview'>('write');
   const [structureLangMode, setStructureLangMode] = useState<StructureLanguageMode>('auto');
   const [customSpecDraft, setCustomSpecDraft] = useState<string | null>(null);
   const [customSpecError, setCustomSpecError] = useState<string | null>(null);
@@ -1332,12 +1333,17 @@ export default function DocumentEditorView({
   };
 
   const handleAppendSnippetToMemo = (snippet: string, noticeMsg?: string) => {
+    if (!snippet.trim()) {
+      if (noticeMsg) notify(noticeMsg);
+      return;
+    }
     const current = (document.scratchpad ?? '').trimEnd();
     const next = current ? `${current}\n\n${snippet.trim()}` : snippet.trim();
     updateScratchpad(next);
     if (focusMode !== 'scratchpad') {
       setFocusMode('scratchpad');
     }
+    setScratchpadReaderPane('write');
     if (noticeMsg) notify(noticeMsg);
   };
 
@@ -2961,6 +2967,7 @@ export default function DocumentEditorView({
           <PaperReaderPane
             target={referencePdf}
             macros={document.macros}
+            memoText={document.scratchpad ?? ''}
             onAppendToMemo={handleAppendSnippetToMemo}
             onAskAgent={(prompt) => {
               setAgentInitialDraft(prompt);
@@ -3147,12 +3154,58 @@ export default function DocumentEditorView({
               </div>
             </div>
 
-            <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#E6E2D8] overflow-hidden lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            {/* When Paper Reader is open side-by-side, switch right pane between Write / Preview
+                so the memo editor keeps full vertical & horizontal breathing room on 1280px laptops */}
+            {referencePdf && (
+              <div className="flex items-center justify-between gap-2 border-b border-[#E6E2D8] bg-[#FAF9F6] px-4 py-1 text-[11px]">
+                <div className="inline-flex border border-[#E6E2D8] bg-white p-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setScratchpadReaderPane('write')}
+                    className={`px-2.5 py-0.5 transition cursor-pointer ${
+                      scratchpadReaderPane === 'write'
+                        ? 'bg-[#1B1A18] font-medium text-white'
+                        : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                    }`}
+                  >
+                    メモを書く
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScratchpadReaderPane('preview')}
+                    className={`px-2.5 py-0.5 transition cursor-pointer ${
+                      scratchpadReaderPane === 'preview'
+                        ? 'bg-[#2B4C7E] font-medium text-white'
+                        : 'text-[#6E6A63] hover:text-[#1B1A18]'
+                    }`}
+                  >
+                    プレビュー・構造確認
+                  </button>
+                </div>
+                {liveScratchpadStructure.stats.claims > 0 && (
+                  <span className="font-mono text-[10px] text-[#6E6A63]">
+                    変換予定: {liveScratchpadStructure.stats.sections}節·
+                    {liveScratchpadStructure.stats.claims}項·
+                    {liveScratchpadStructure.stats.notes}ノート
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div
+              className={`grid min-h-0 flex-1 overflow-hidden ${
+                referencePdf
+                  ? 'grid-cols-1'
+                  : 'grid-cols-1 divide-y divide-[#E6E2D8] lg:grid-cols-2 lg:divide-x lg:divide-y-0'
+              }`}
+            >
               <div
                 onSelect={syncScratchpadSelectionFlag}
                 onKeyUp={syncScratchpadSelectionFlag}
                 onMouseUp={syncScratchpadSelectionFlag}
-                className="flex min-h-0 flex-col bg-white"
+                className={`flex min-h-0 flex-col bg-white ${
+                  referencePdf && scratchpadReaderPane !== 'write' ? 'hidden' : ''
+                }`}
               >
                 {/* Structure-Rule Guided Memo Assist Chips */}
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-[#F0EDE6] bg-[#FAF9F6] px-4 py-1.5 text-[10.5px]">
@@ -3219,8 +3272,12 @@ export default function DocumentEditorView({
                 </div>
               </div>
 
-              {/* Right Pane: Toggle between Markdown Preview & Live Structure Preview */}
-              <div className="flex min-h-0 flex-col bg-[#FAF9F6]">
+              {/* Right Pane: Toggle between Markdown Preview & Live Structure Preview (+ collapsible JSON Spec) */}
+              <div
+                className={`flex min-h-0 flex-col bg-[#FAF9F6] ${
+                  referencePdf && scratchpadReaderPane !== 'preview' ? 'hidden' : ''
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E2D8] bg-white px-4 py-1.5 text-[11px]">
                   <div className="inline-flex border border-[#E6E2D8] bg-[#FAF9F6] p-0.5 text-[10.5px]">
                     <button
@@ -3245,20 +3302,6 @@ export default function DocumentEditorView({
                     >
                       構造プレビュー
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomSpecError(null);
-                        setScratchpadPreviewTab('spec');
-                      }}
-                      className={`px-2 py-0.5 transition cursor-pointer ${
-                        scratchpadPreviewTab === 'spec'
-                          ? 'bg-white font-medium text-[#2B4C7E] shadow-2xs'
-                          : 'text-[#6E6A63] hover:text-[#1B1A18]'
-                      }`}
-                    >
-                      構造仕様 (JSON)
-                    </button>
                   </div>
                   <div className="flex items-center gap-2">
                     <select
@@ -3269,18 +3312,28 @@ export default function DocumentEditorView({
                       }
                       className="border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#5C5850] focus:border-[#2B4C7E] focus:outline-none"
                     >
-                      <option value="auto">言語: 自動</option>
-                      <option value="ja">日本語優先</option>
+                      <option value="auto">言語: 自動（日本語優先）</option>
+                      <option value="ja">日本語のみ優先</option>
                       <option value="bilingual">和英併記</option>
-                      <option value="en">英語原文</option>
+                      <option value="en">英語原文のまま</option>
                     </select>
-                    {liveScratchpadStructure.stats.claims > 0 && (
-                      <span className="font-mono text-[10px] text-[#6E6A63]">
-                        {liveScratchpadStructure.stats.sections}節·
-                        {liveScratchpadStructure.stats.claims}項·
-                        {liveScratchpadStructure.stats.notes}ノート
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomSpecError(null);
+                        setScratchpadPreviewTab((prev) =>
+                          prev === 'spec' ? 'structure' : 'spec'
+                        );
+                      }}
+                      title="上級者・AI介入向け：自動生成された汎用構造仕様 (shirube-structure/v1 JSON) を直接編集"
+                      className={`border px-1.5 py-0.5 font-mono text-[10px] transition cursor-pointer ${
+                        scratchpadPreviewTab === 'spec'
+                          ? 'border-[#2B4C7E] bg-[#2B4C7E] text-white'
+                          : 'border-[#E6E2D8] bg-[#FAF9F6] text-[#8F8A80] hover:border-[#1B1A18] hover:text-[#1B1A18]'
+                      }`}
+                    >
+                      JSON (詳細)
+                    </button>
                   </div>
                 </div>
 

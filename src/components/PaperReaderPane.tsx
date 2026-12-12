@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -39,6 +40,7 @@ export interface ReferencePdfTarget {
 interface PaperReaderPaneProps {
   target: ReferencePdfTarget;
   macros: Record<string, string>;
+  memoText?: string;
   onAppendToMemo: (snippet: string, notice?: string) => void;
   onAskAgent?: (prompt: string) => void;
   onClose: () => void;
@@ -50,6 +52,7 @@ type ReadingDepth = 'skeleton' | 'skeleton-conclusion' | 'full';
 export default function PaperReaderPane({
   target,
   macros,
+  memoText = '',
   onAppendToMemo,
   onAskAgent,
   onClose,
@@ -152,8 +155,42 @@ export default function PaperReaderPane({
     setExpandedParaIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const renderParagraphCard = (p: PaperParagraph, idxLabel?: string) => {
+  const isBlockAlreadyInMemo = (p: PaperParagraph): boolean => {
+    if (!memoText.trim()) return false;
+    if (p.kind === 'equation' && p.mathLatex) {
+      return memoText.includes(p.mathLatex.slice(0, 40));
+    }
+    const sig = p.topicSentence.trim().slice(0, 42);
+    return sig.length >= 12 && memoText.includes(sig);
+  };
+
+  const sendBlockToMemoWithSection = (
+    p: PaperParagraph,
+    sectionHeading: string | undefined,
+    snippet: string,
+    notice: string
+  ) => {
+    if (isBlockAlreadyInMemo(p)) {
+      onAppendToMemo('', 'この段落・数式はすでにメモ帳に取り込み済みです');
+      return;
+    }
+    let payload = snippet;
+    if (sectionHeading) {
+      const headingLine = `# ${sectionHeading}`;
+      if (!memoText.includes(headingLine)) {
+        payload = `${headingLine}\n\n${snippet}`;
+      }
+    }
+    onAppendToMemo(payload, notice);
+  };
+
+  const renderParagraphCard = (
+    p: PaperParagraph,
+    idxLabel?: string,
+    sectionHeading?: string
+  ) => {
     const kind = p.kind || 'paragraph';
+    const inMemo = isBlockAlreadyInMemo(p);
 
     // Display Equation Block
     if (kind === 'equation' && p.mathLatex) {
@@ -161,26 +198,57 @@ export default function PaperReaderPane({
       return (
         <div
           key={p.id}
-          className="group border border-[#E6E2D8] border-l-2 border-l-[#2B4C7E] bg-[#FAF9F6] px-3 py-2 transition hover:bg-white"
+          className={`group border border-[#E6E2D8] border-l-2 px-3 py-2 transition ${
+            inMemo
+              ? 'border-l-[#2C5E47] bg-[#F4F8F5]'
+              : 'border-l-[#2B4C7E] bg-[#FAF9F6] hover:bg-white'
+          }`}
         >
           <div className="mb-1 flex items-center justify-between gap-2">
             <span className="font-mono text-[10px] font-medium text-[#2B4C7E]">
               {p.label ? `式 ${p.label}` : '数式'}
             </span>
-            <button
-              type="button"
-              onClick={() =>
-                onAppendToMemo(
-                  formatParagraphForMemo(p, false),
-                  '独立数式をメモ帳へ追加しました'
-                )
-              }
-              title="この数式を $$ ... $$ としてメモ帳へ送る"
-              className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-85 transition hover:border-[#2B4C7E] hover:opacity-100 cursor-pointer"
-            >
-              <Plus className="h-2.5 w-2.5" />
-              $$ メモへ
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {onAskAgent && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskAgent(
+                      buildBilingualReadingPrompt({
+                        scope: 'equation',
+                        text: p.mathLatex!,
+                        mode: 'intuition',
+                      })
+                    )
+                  }
+                  title="AI にこの数式の記号の意味と直感を解説してもらう"
+                  className="inline-flex items-center gap-0.5 border border-[#E6E2D8] bg-white px-1.5 py-0.5 text-[10px] text-[#5C5850] opacity-80 transition hover:border-[#2B4C7E] hover:text-[#2B4C7E] hover:opacity-100 cursor-pointer"
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  AI解説
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  sendBlockToMemoWithSection(
+                    p,
+                    sectionHeading,
+                    formatParagraphForMemo(p, false),
+                    '独立数式をメモ帳へ追加しました'
+                  )
+                }
+                title={inMemo ? 'すでにメモ帳に取り込み済みです' : 'この数式を $$ ... $$ としてメモ帳へ送る'}
+                className={`inline-flex shrink-0 items-center gap-0.5 border px-1.5 py-0.5 text-[10px] transition cursor-pointer ${
+                  inMemo
+                    ? 'border-[#2C5E47]/40 bg-[#EDF5F0] text-[#2C5E47]'
+                    : 'border-[#E6E2D8] bg-white text-[#2B4C7E] opacity-85 hover:border-[#2B4C7E] hover:opacity-100'
+                }`}
+              >
+                {inMemo ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
+                {inMemo ? 'メモ済' : '$$ メモへ'}
+              </button>
+            </div>
           </div>
           <div
             className="overflow-x-auto text-[12px] text-[#1B1A18]"
@@ -257,8 +325,9 @@ export default function PaperReaderPane({
       ? renderInlineMathText(p.concludingSentence, macros)
       : '';
 
-    const cardBorderClass =
-      kind === 'theorem'
+    const cardBorderClass = inMemo
+      ? 'border-l-2 border-[#2C5E47] bg-[#F6FAF7]'
+      : kind === 'theorem'
         ? 'border border-[#2B4C7E]/30 border-l-3 border-l-[#2B4C7E] bg-[#F5F8FC]'
         : kind === 'figure'
           ? 'border border-[#E6E2D8] bg-[#FAF9F6]'
@@ -334,7 +403,9 @@ export default function PaperReaderPane({
             <button
               type="button"
               onClick={() =>
-                onAppendToMemo(
+                sendBlockToMemoWithSection(
+                  p,
+                  sectionHeading,
                   formatParagraphForMemo(p, true, {
                     bilingualTemplate: bilingualMode,
                   }),
@@ -348,20 +419,28 @@ export default function PaperReaderPane({
                 )
               }
               title={
-                bilingualMode
-                  ? 'この段落を和英対訳テンプレート付きでメモ帳へ送る'
-                  : 'このブロックの主張と根拠をメモ帳へ送る'
-              }
-              className="inline-flex shrink-0 items-center gap-0.5 border border-[#E6E2D8] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#2B4C7E] opacity-80 transition hover:border-[#2B4C7E] hover:bg-white hover:opacity-100 cursor-pointer"
-            >
-              <Plus className="h-2.5 w-2.5" />
-              {kind === 'figure' && p.tableData
-                ? '表をメモへ'
-                : kind === 'figure' && p.imageUrls?.length
-                  ? '図をメモへ'
+                inMemo
+                  ? 'すでにメモ帳に取り込み済みです'
                   : bilingualMode
-                    ? '和英メモ'
-                    : 'メモへ'}
+                    ? 'この段落を和英対訳テンプレート付きでメモ帳へ送る'
+                    : 'このブロックの主張と根拠をメモ帳へ送る'
+              }
+              className={`inline-flex shrink-0 items-center gap-0.5 border px-1.5 py-0.5 text-[10px] transition cursor-pointer ${
+                inMemo
+                  ? 'border-[#2C5E47]/40 bg-[#EDF5F0] text-[#2C5E47]'
+                  : 'border-[#E6E2D8] bg-[#FAF9F6] text-[#2B4C7E] opacity-80 hover:border-[#2B4C7E] hover:bg-white hover:opacity-100'
+              }`}
+            >
+              {inMemo ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
+              {inMemo
+                ? 'メモ済'
+                : kind === 'figure' && p.tableData
+                  ? '表をメモへ'
+                  : kind === 'figure' && p.imageUrls?.length
+                    ? '図をメモへ'
+                    : bilingualMode
+                      ? '和英メモ'
+                      : 'メモへ'}
             </button>
           </div>
         </div>
@@ -719,7 +798,7 @@ export default function PaperReaderPane({
                       </div>
                       <div className="space-y-2">
                         {sec.paragraphs.map((p, pIdx) =>
-                          renderParagraphCard(p, `P${pIdx + 1}`)
+                          renderParagraphCard(p, `P${pIdx + 1}`, sec.heading)
                         )}
                       </div>
                     </section>
